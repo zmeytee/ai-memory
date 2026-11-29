@@ -1,0 +1,146 @@
+import fs from "node:fs";
+import os from "node:os";
+import path from "node:path";
+import {
+  DEFAULT_CONFIG,
+  MemoryStore,
+  atomicWrite,
+  loadJson,
+  observationPath,
+  safeSessionId,
+  withFileLock,
+} from "../scripts/memory_lib.mjs";
+import { isInside, realpath } from "../scripts/fs_lib.mjs";
+
+const SENSITIVE_NAMES = new Set([".env", "local.properties", "id_rsa", "id_ed25519", "credentials.json"]);
+
+export function dataRoot() {
+  const configured = process.env.AI_HARNESS_HOME || path.join(os.homedir(), ".ai-harness");
+  return realpath(configured.startsWith("~/") ? path.join(os.homedir(), configured.slice(2)) : configured);
+}
+
+export function config(root) {
+  return { ...DEFAULT_CONFIG, ...loadJson(path.join(root, "config.json"), {}) };
+}
+
+export function validPayload(payload) {
+  return Boolean(payload && typeof payload === "object" && payload.session_id && payload.cwd);
+}
+
+export function stateFor(root, sessionId) {
+  return loadJson(observationPath(root, sessionId), {
+    version: 1,
+    session_id: sessionId,
+    events: [],
+    pending: false,
+    force: false,
+    requested_at: 0,
+    last_ack_at: 0,
+  });
+}
+
+export function saveState(root, state) {
+  atomicWrite(observationPath(root, state.session_id), JSON.stringify(state, null, 2) + "\n");
+}
+
+function sensitivePath(file) {
+  const name = path.basename(file).toLowerCase();
+  return SENSITIVE_NAMES.has(name) || [".key", ".pem", ".p12", ".keystore"].some((suffix) => name.endsWith(suffix));
+}
+
+export function recordObservation(payload) {
+  const root = dataRoot();
+  const sessionId = payload.session_id;
+  const cwd = path.resolve(payload.cwd);
+  const tool = payload.tool_name || "";
+  const input = payload.tool_input || {};
+  let event = null;
+  if (["Edit", "Write"].includes(tool)) {
+    const rawPath = input.file_path || input.path;
+    if (!rawPath || sensitivePath(rawPath)) return;
+    const target = path.resolve(rawPath.startsWith("~/") ? path.join(os.homedir(), rawPath.slice(2)) : rawPath);
+    if (isInside(root, target) || !isInside(cwd, target)) return;
+    event = { kind: "edit", at: Date.now() / 1000, file: path.relative(cwd, target) };
+  } else if (["FetchURL", "WebSearch"].includes(tool)) {
+    let host = "web-search";
+    try {
+      host = new URL(input.url || "").hostname || host;
+    } catch {}
+    event = { kind: "research", at: Date.now() / 1000, source: host };
+  }
+  if (!event) return;
+  withFileLock(root, `observation-${safeSessionId(sessionId)}`, () => {
+    const state = stateFor(root, sessionId);
+    state.cwd = String(cwd);
+    state.events ||= [];
+    state.events.push(event);
+    state.events = state.events.slice(-Number(config(root).max_observation_events));
+    state.pending = true;
+    saveState(root, state);
+  });
+}
+
+export function recordSubagentCompletion(payload) {
+  const root = dataRoot();
+  const sessionId = payload.session_id;
+  withFileLock(root, `observation-${safeSessionId(sessionId)}`, () => {
+    const state = stateFor(root, sessionId);
+    state.cwd = payload.cwd;
+    state.events ||= [];
+    state.events.push({ kind: "subagent", at: Date.now() / 1000 });
+    state.events = state.events.slice(-Number(config(root).max_observation_events));
+    state.pending = true;
+    saveState(root, state);
+  });
+}
+
+export function requestCompactionCheckpoint(payload) {
+  const root = dataRoot();
+  const sessionId = payload.session_id;
+  withFileLock(root, `observation-${safeSessionId(sessionId)}`, () => {
+    const state = stateFor(root, sessionId);
+    state.cwd = payload.cwd;
+    state.pending = true;
+    state.force = true;
+    state.compact_requested_at = Date.now() / 1000;
+    saveState(root, state);
+  });
+  const handoff = path.join(root, "HANDOFF-KIMI.md");
+  if (fs.existsSync(handoff)) {
+    const target = path.join(root, "state", "sessions", safeSessionId(sessionId), `HANDOFF-${Math.floor(Date.now() / 1000)}.md`);
+    atomicWrite(target, fs.readFileSync(handoff));
+  }
+}
+
+export function checkpointDecision(payload) {
+  const root = dataRoot();
+  const settings = config(root);
+  if (settings.auto_checkpoint === false) return null;
+  const state = stateFor(root, payload.session_id);
+  const events = state.events || [];
+  const edits = events.filter((event) => event.kind === "edit").length;
+  const research = events.filter((event) => event.kind === "research").length;
+  const subagents = events.filter((event) => event.kind === "subagent").length;
+  const forced = Boolean(state.force);
+  if (!forced && edits < Number(settings.min_edit_events) && research < Number(settings.min_research_events) && subagents < Number(settings.min_subagent_events || 1)) return null;
+  const requestedAt = Number(state.requested_at || 0);
+  if (requestedAt && Date.now() / 1000 - requestedAt < Number(settings.request_cooldown_seconds)) return null;
+  return { edits, research, subagents, forced, state };
+}
+
+export function markCheckpointRequested(payload) {
+  const root = dataRoot();
+  const sessionId = payload.session_id;
+  withFileLock(root, `observation-${safeSessionId(sessionId)}`, () => {
+    const state = stateFor(root, sessionId);
+    state.cwd = payload.cwd;
+    state.requested_at = Date.now() / 1000;
+    state.pending = true;
+    state.force = false;
+    saveState(root, state);
+  });
+}
+
+export function acknowledge(sessionId, cwd, reason = "checkpointed") {
+  return new MemoryStore(dataRoot()).ack(sessionId, cwd, reason);
+}
