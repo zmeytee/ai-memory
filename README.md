@@ -68,7 +68,7 @@ Skills: `/skill:memory-kimi:memory-search`, `/skill:memory-kimi:memory-checkpoin
 ## Установка в Pi
 
 ```bash
-pi install https://github.com/zmeytee/ai-memory
+pi install git:github.com/zmeytee/ai-memory
 pi list
 pi update --extensions
 ```
@@ -80,7 +80,7 @@ pi update --extensions
 /memory:doctor
 ```
 
-Обновление одного пакета: `pi update https://github.com/zmeytee/ai-memory`. Локальная проверка без изменения личных настроек: `pi --agent-dir /tmp/ai-memory-agent install /абсолютный/путь/к/ai-memory`.
+Обновление одного пакета: `pi update git:github.com/zmeytee/ai-memory`. Canonical `git:` source также обеспечивает явное имя `zmeytee/ai-memory:adapters/pi/extension.mjs` в списке Extensions; `https://` Pi может отображать просто как `extension.mjs`. Локальная проверка без изменения личных настроек: `pi --agent-dir /tmp/ai-memory-agent install /абсолютный/путь/к/ai-memory`.
 
 ### Pi tools
 
