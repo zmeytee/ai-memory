@@ -13,7 +13,7 @@ description: Use when durable knowledge appears during work, the user asks to re
 node "${KIMI_SKILL_DIR}/../../../../shared/run.mjs" search "<ключевые слова>" --cwd "$PWD" --scope auto --json
 ```
 
-2. Прочитай только найденные темы. Составь proposal по `${KIMI_SKILL_DIR}/../../../../shared/proposal-format.md` и запиши его инструментом Write в `~/.ai-harness/state/proposals/`.
+2. Прочитай только найденные темы. Составь proposal по `${KIMI_SKILL_DIR}/../../../../shared/proposal-format.md` и запиши его инструментом Write в `~/.ai-memory/state/proposals/`.
 
 - Новый факт — `upsert` с новым id.
 - Изменение существующего — тот же id и его текущий `expected_revision`; сначала прочитай тему.

@@ -1,6 +1,6 @@
 {
   "name": "ai-memory",
-  "version": "0.5.0",
+  "version": "0.6.0",
   "description": "Shared structured auto-memory with Kimi Code and Pi adapters",
   "type": "module",
   "keywords": ["pi-package", "memory", "kimi", "pi", "persistent-memory"],

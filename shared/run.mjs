@@ -13,7 +13,7 @@ function expandHome(value) {
 }
 
 function dataRoot(args) {
-  return path.resolve(expandHome(option(args, "--data-root") || process.env.AI_HARNESS_HOME || path.join(os.homedir(), ".ai-harness")));
+  return path.resolve(expandHome(option(args, "--data-root") || process.env.AI_HARNESS_HOME || path.join(os.homedir(), ".ai-memory")));
 }
 
 function option(args, name) {

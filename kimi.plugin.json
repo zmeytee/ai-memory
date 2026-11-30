@@ -1,6 +1,6 @@
 {
   "name": "memory-kimi",
-  "version": "0.5.0",
+  "version": "0.6.0",
   "description": "Structured auto-memory for Kimi Code and Pi with a shared core, safe updates and fast retrieval",
   "author": "zmeytee",
   "homepage": "https://github.com/zmeytee/ai-memory",

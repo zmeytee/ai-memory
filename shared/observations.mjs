@@ -15,7 +15,7 @@ import { isInside, realpath } from "./fs_lib.mjs";
 const SENSITIVE_NAMES = new Set([".env", "local.properties", "id_rsa", "id_ed25519", "credentials.json"]);
 
 export function dataRoot() {
-  const configured = process.env.AI_HARNESS_HOME || path.join(os.homedir(), ".ai-harness");
+  const configured = process.env.AI_HARNESS_HOME || path.join(os.homedir(), ".ai-memory");
   return realpath(configured.startsWith("~/") ? path.join(os.homedir(), configured.slice(2)) : configured);
 }
 

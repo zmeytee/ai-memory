@@ -1,7 +1,9 @@
 import test from "node:test";
 import assert from "node:assert/strict";
 import fs from "node:fs";
+import os from "node:os";
 import path from "node:path";
+import { dataRoot } from "../../shared/observations.mjs";
 import { runtimeReport } from "../../shared/runtime_lib.mjs";
 import { environment, fixture, runCli } from "./helpers.mjs";
 
@@ -53,4 +55,20 @@ test("CLI search and apply work without creating runtime state", (t) => {
   assert.equal(found.status, 0, found.stderr);
   assert.equal(JSON.parse(found.stdout)[0].id, "node-only");
   assert.equal(fs.existsSync(path.join(f.dataRoot, "runtime.json")), false);
+});
+
+test("CLI and observations default to the dedicated ai-memory directory", (t) => {
+  const previous = process.env.AI_HARNESS_HOME;
+  delete process.env.AI_HARNESS_HOME;
+  t.after(() => {
+    if (previous === undefined) delete process.env.AI_HARNESS_HOME;
+    else process.env.AI_HARNESS_HOME = previous;
+  });
+  const env = { ...process.env };
+  delete env.AI_HARNESS_HOME;
+  const result = runCli(["setup", "--json"], { env });
+  assert.equal(result.status, 0, result.stderr);
+  const expected = path.join(os.homedir(), ".ai-memory");
+  assert.equal(JSON.parse(result.stdout).data_root, expected);
+  assert.equal(dataRoot(), expected);
 });
