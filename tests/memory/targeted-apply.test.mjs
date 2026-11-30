@@ -2,7 +2,7 @@ import test from "node:test";
 import assert from "node:assert/strict";
 import fs from "node:fs";
 import path from "node:path";
-import { MemoryStore } from "../../scripts/memory_lib.mjs";
+import { MemoryStore } from "../../shared/memory_lib.mjs";
 import { fixture, topicPath } from "./helpers.mjs";
 
 function setup(t) {

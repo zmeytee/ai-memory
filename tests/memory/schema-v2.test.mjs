@@ -2,7 +2,7 @@ import test from "node:test";
 import assert from "node:assert/strict";
 import fs from "node:fs";
 import path from "node:path";
-import { MemoryStore } from "../../scripts/memory_lib.mjs";
+import { MemoryStore } from "../../shared/memory_lib.mjs";
 import { fixture, makeProposal, readMeta, topicPath, writeJson } from "./helpers.mjs";
 
 function proposal(project, content, overrides = {}) {
@@ -41,13 +41,13 @@ test("anchors, aliases and review reasons are structured", (t) => {
   const f = fixture(t);
   const store = new MemoryStore(f.dataRoot);
   store.apply(proposal(f.project,
-    "BAND-3571 fixed ComponentContext.launch in core/ui/decompose/ComponentLaunch.kt:42 and plugins/memory-kimi/scripts/run.mjs. Use auto-memory. Closed and merged; oversized history.",
+    "BAND-3571 fixed ComponentContext.launch in core/ui/decompose/ComponentLaunch.kt:42 and shared/run.mjs. Use auto-memory. Closed and merged; oversized history.",
   ));
   store.migrateSchemaV2();
   const meta = readMeta(topicPath(f.dataRoot, "memory-schema"));
   assert.ok(meta.anchors.tasks.includes("BAND-3571"));
   assert.ok(meta.anchors.files.includes("core/ui/decompose/ComponentLaunch.kt"));
-  assert.ok(meta.anchors.files.includes("plugins/memory-kimi/scripts/run.mjs"));
+  assert.ok(meta.anchors.files.includes("shared/run.mjs"));
   assert.ok(meta.anchors.symbols.includes("ComponentContext.launch"));
   assert.ok(meta.aliases.includes("auto-memory"));
   assert.ok(meta.review_reasons.includes("closed_status"));

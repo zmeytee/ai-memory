@@ -3,7 +3,7 @@ import assert from "node:assert/strict";
 import fs from "node:fs";
 import path from "node:path";
 import { DatabaseSync } from "node:sqlite";
-import { MemoryStore } from "../../scripts/memory_lib.mjs";
+import { MemoryStore } from "../../shared/memory_lib.mjs";
 import { filesUnder, fixture, topicPath, writeJson } from "./helpers.mjs";
 
 function setup(t) {

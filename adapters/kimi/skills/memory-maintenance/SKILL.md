@@ -8,8 +8,8 @@ description: Use when memory contains duplicates, contradictions, stale decision
 Сначала только диагностика — это **dry-run**, он не переписывает темы:
 
 ```bash
-node "${KIMI_SKILL_DIR}/../../scripts/run.mjs" doctor
-node "${KIMI_SKILL_DIR}/../../scripts/run.mjs" audit --cwd "$PWD" --scope all --json
+node "${KIMI_SKILL_DIR}/../../../../shared/run.mjs" doctor
+node "${KIMI_SKILL_DIR}/../../../../shared/run.mjs" audit --cwd "$PWD" --scope all --json
 ```
 
 `doctor` показывает schema version, per-scope index freshness, размер базы, usage и `review_candidates`: oversized, stale, closed, waiting и conflict. Не исправляй их автоматически по одному маркеру.
@@ -19,7 +19,7 @@ node "${KIMI_SKILL_DIR}/../../scripts/run.mjs" audit --cwd "$PWD" --scope all --
 1. Механические проблемы: broken link, отсутствующая тема в `CATALOG.md`, повреждённый индекс. Перестрой индексы:
 
 ```bash
-node "${KIMI_SKILL_DIR}/../../scripts/run.mjs" reindex
+node "${KIMI_SKILL_DIR}/../../../../shared/run.mjs" reindex
 ```
 
 2. Каждый `duplicate` проверь по содержимому и источникам. Совпадение заголовка или текста ещё не доказывает смысловой дубль. Для подтверждённого дубля обнови canonical-тему и примени `merge` через memory-checkpoint proposal.
@@ -29,7 +29,7 @@ node "${KIMI_SKILL_DIR}/../../scripts/run.mjs" reindex
 6. Для старых snapshots выполни безопасное уплотнение: последние 20 остаются Markdown, более старые проверяются gzip и переносятся в `history/archive/YYYY/`:
 
 ```bash
-node "${KIMI_SKILL_DIR}/../../scripts/run.mjs" compact-history --keep-revisions 20
+node "${KIMI_SKILL_DIR}/../../../../shared/run.mjs" compact-history --keep-revisions 20
 ```
 
 `migrate-v2 --dry-run` показывает metadata-only миграцию без записи; `--apply` применяется идемпотентно и не увеличивает revision.

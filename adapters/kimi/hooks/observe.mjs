@@ -1,5 +1,5 @@
 import fs from "node:fs";
-import { recordObservation, validPayload } from "./hook_lib.mjs";
+import { recordObservation, validPayload } from "../../../shared/observations.mjs";
 
 function main() {
   let payload;

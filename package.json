@@ -1,0 +1,19 @@
+{
+  "name": "ai-memory",
+  "version": "0.5.0",
+  "description": "Shared structured auto-memory with Kimi Code and Pi adapters",
+  "type": "module",
+  "keywords": ["pi-package", "memory", "kimi", "pi", "persistent-memory"],
+  "engines": {
+    "node": ">=24"
+  },
+  "scripts": {
+    "test": "node --test tests/memory/*.test.mjs tests/pi/*.test.mjs"
+  },
+  "pi": {
+    "extensions": ["./adapters/pi/extension.mjs"],
+    "changelogPath": ""
+  },
+  "author": "zmeytee",
+  "homepage": "https://github.com/zmeytee/ai-memory"
+}

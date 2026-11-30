@@ -1,5 +1,5 @@
 import fs from "node:fs";
-import { requestCompactionCheckpoint, validPayload } from "./hook_lib.mjs";
+import { requestCompactionCheckpoint, validPayload } from "../../../shared/observations.mjs";
 
 function main() {
   let payload;

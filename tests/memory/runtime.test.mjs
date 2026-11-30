@@ -2,7 +2,7 @@ import test from "node:test";
 import assert from "node:assert/strict";
 import fs from "node:fs";
 import path from "node:path";
-import { runtimeReport } from "../../scripts/runtime_lib.mjs";
+import { runtimeReport } from "../../shared/runtime_lib.mjs";
 import { environment, fixture, runCli } from "./helpers.mjs";
 
 test("setup validates current Node and FTS5 without runtime.json", (t) => {

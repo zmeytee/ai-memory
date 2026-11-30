@@ -1,4 +1,4 @@
-import { MemoryStore } from "../../scripts/memory_lib.mjs";
+import { MemoryStore } from "../../shared/memory_lib.mjs";
 import { makeItem, makeProposal } from "./helpers.mjs";
 
 const [dataRoot, project, index] = process.argv.slice(2);

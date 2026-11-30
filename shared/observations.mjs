@@ -9,8 +9,8 @@ import {
   observationPath,
   safeSessionId,
   withFileLock,
-} from "../scripts/memory_lib.mjs";
-import { isInside, realpath } from "../scripts/fs_lib.mjs";
+} from "./memory_lib.mjs";
+import { isInside, realpath } from "./fs_lib.mjs";
 
 const SENSITIVE_NAMES = new Set([".env", "local.properties", "id_rsa", "id_ed25519", "credentials.json"]);
 

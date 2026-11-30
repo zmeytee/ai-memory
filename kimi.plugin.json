@@ -1,13 +1,13 @@
 {
   "name": "memory-kimi",
-  "version": "0.4.1",
-  "description": "Structured auto-memory for Kimi Code with self-service subagent retrieval, portable runtime setup, safe updates and fast retrieval",
+  "version": "0.5.0",
+  "description": "Structured auto-memory for Kimi Code and Pi with a shared core, safe updates and fast retrieval",
   "author": "zmeytee",
-  "homepage": "https://github.com/zmeytee/memory-kimi",
-  "keywords": ["memory", "kimi", "persistent-memory"],
-  "skills": "./skills/",
-  "commands": "./commands/",
-  "systemPromptPath": "./SYSTEM.md",
+  "homepage": "https://github.com/zmeytee/ai-memory",
+  "keywords": ["memory", "kimi", "pi", "persistent-memory"],
+  "skills": "./adapters/kimi/skills/",
+  "commands": "./adapters/kimi/commands/",
+  "systemPromptPath": "./adapters/kimi/SYSTEM.md",
   "sessionStart": {
     "skill": "memory-bootstrap"
   },
@@ -16,34 +16,34 @@
     {
       "event": "SessionStart",
       "matcher": "startup|resume",
-      "command": "node ./scripts/run.mjs setup --json",
+      "command": "node ./shared/run.mjs setup --json",
       "timeout": 15
     },
     {
       "event": "PostToolUse",
       "matcher": "Edit|Write|FetchURL|WebSearch",
-      "command": "node ./hooks/observe.mjs",
+      "command": "node ./adapters/kimi/hooks/observe.mjs",
       "timeout": 5
     },
     {
       "event": "PreCompact",
       "matcher": "manual|auto",
-      "command": "node ./hooks/pre_compact.mjs",
+      "command": "node ./adapters/kimi/hooks/pre_compact.mjs",
       "timeout": 5
     },
     {
       "event": "SubagentStop",
-      "command": "node ./hooks/subagent_stop.mjs",
+      "command": "node ./adapters/kimi/hooks/subagent_stop.mjs",
       "timeout": 5
     },
     {
       "event": "Stop",
-      "command": "node ./hooks/stop.mjs",
+      "command": "node ./adapters/kimi/hooks/stop.mjs",
       "timeout": 5
     }
   ],
   "interface": {
     "displayName": "Memory for Kimi",
-    "shortDescription": "Kimi-only structured auto-memory with subagent retrieval and portable setup"
+    "shortDescription": "Shared structured auto-memory with the memory-kimi adapter"
   }
 }

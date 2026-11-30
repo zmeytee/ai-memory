@@ -27,7 +27,7 @@
       "confidence": "verified",
       "aliases": ["auto-memory", "автопамять", "dispatcher", "диспетчер"],
       "anchors": {
-        "files": ["plugins/memory-kimi/scripts/memory_lib.py"],
+        "files": ["shared/memory_lib.mjs"],
         "symbols": ["MemoryStore"],
         "tasks": ["BAND-XXXX"],
         "urls": []

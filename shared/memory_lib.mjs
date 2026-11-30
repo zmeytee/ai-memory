@@ -10,6 +10,7 @@ import { withFileLock } from "./coordination_lib.mjs";
 import {
   atomicWrite,
   filesUnder,
+  isInside,
   jsonStringify,
   loadJson,
   normalizeTitle,
@@ -547,6 +548,24 @@ export class MemoryStore {
     results.sort((a, b) => String(b.source_modified || b.updated || "").localeCompare(String(a.source_modified || a.updated || "")));
     results.sort((a, b) => b.score - a.score);
     return results.slice(0, options.limit ?? 5);
+  }
+
+  readTopic(cwd, id, options = {}) {
+    const scopeName = options.scope || "auto";
+    const rows = this.search(id, {
+      cwd,
+      scope: scopeName,
+      limit: 100,
+      includeArchived: options.includeArchived === true,
+    });
+    const match = rows.find((row) => row.id === id);
+    if (!match) throw new Error(`memory topic not found: ${id}`);
+    const scope = this.scopes(scopeName, cwd).find((current) => current.kind === match.scope && current.id === match.project_id);
+    const file = realpath(match.path);
+    if (!scope || !isInside(realpath(scope.root), file)) throw new Error(`memory topic path is outside its scope: ${id}`);
+    const topic = parseTopic(file);
+    if (topic.meta.id !== id) throw new Error(`memory topic id mismatch: ${id}`);
+    return { ...match, path: file, meta: topic.meta, content: topic.body };
   }
 
   doctor(cwd = null) {

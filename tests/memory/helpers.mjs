@@ -6,7 +6,7 @@ import { fileURLToPath } from "node:url";
 
 export const REPO_ROOT = path.resolve(path.dirname(fileURLToPath(import.meta.url)), "../..");
 export const PLUGIN_ROOT = REPO_ROOT;
-export const RUNNER = path.join(PLUGIN_ROOT, "scripts", "run.mjs");
+export const RUNNER = path.join(PLUGIN_ROOT, "shared", "run.mjs");
 
 export function fixture(t) {
   const root = fs.mkdtempSync(path.join(os.tmpdir(), "memory-kimi-js-"));
@@ -43,7 +43,7 @@ export function runCli(args, options = {}) {
 
 export function runHook(name, payload, options = {}) {
   const input = typeof payload === "string" ? payload : JSON.stringify(payload);
-  return run(process.execPath, [path.join(PLUGIN_ROOT, "hooks", name), ...options.args || []], {
+  return run(process.execPath, [path.join(PLUGIN_ROOT, "adapters", "kimi", "hooks", name), ...options.args || []], {
     ...options,
     input,
   });

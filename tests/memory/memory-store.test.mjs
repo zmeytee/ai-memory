@@ -4,7 +4,7 @@ import fs from "node:fs";
 import path from "node:path";
 import { execFile } from "node:child_process";
 import { promisify } from "node:util";
-import { MemoryStore, withFileLock } from "../../scripts/memory_lib.mjs";
+import { MemoryStore, withFileLock } from "../../shared/memory_lib.mjs";
 import { filesUnder, fixture, makeItem, makeProposal, readMeta, run, topicPath, writeJson } from "./helpers.mjs";
 
 const execFileAsync = promisify(execFile);
