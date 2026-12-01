@@ -1,5 +1,5 @@
-import { MemoryStore } from "../../shared/memory_lib.mjs";
-import { makeItem, makeProposal } from "./helpers.mjs";
+import { MemoryStore } from "../../shared/memory_lib.ts";
+import { makeItem, makeProposal } from "./helpers.ts";
 
 const [dataRoot, project, index] = process.argv.slice(2);
 const store = new MemoryStore(dataRoot);

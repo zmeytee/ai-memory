@@ -1,22 +1,23 @@
-import test from "node:test";
+import test, { type TestContext } from "node:test";
 import assert from "node:assert/strict";
 import fs from "node:fs";
 import path from "node:path";
 import { execFile } from "node:child_process";
 import { promisify } from "node:util";
-import { MemoryStore, withFileLock } from "../../shared/memory_lib.mjs";
-import { filesUnder, fixture, makeItem, makeProposal, readMeta, run, topicPath, writeJson } from "./helpers.mjs";
+import { MemoryStore, withFileLock } from "../../shared/memory_lib.ts";
+import { filesUnder, fixture, makeItem, makeProposal, readMeta, run, topicPath, writeJson } from "./helpers.ts";
+import type { SearchScope } from "../../shared/types.ts";
 
 const execFileAsync = promisify(execFile);
 
-function setup(t) {
+function setup(t: TestContext) {
   const f = fixture(t);
   return { ...f, store: new MemoryStore(f.dataRoot) };
 }
 
 test("MemoryStore exposes the complete API and SQLite coordination lock", (t) => {
   const { store, dataRoot } = setup(t);
-  for (const name of ["init", "context", "apply", "search", "audit", "reindex", "ack", "doctor", "compactHistory", "migrateSchemaV2"]) {
+  for (const name of ["init", "context", "apply", "search", "audit", "reindex", "ack", "doctor", "compactHistory", "migrateSchemaV2"] as const) {
     assert.equal(typeof store[name], "function", name);
   }
   assert.equal(typeof withFileLock, "function");
@@ -139,7 +140,7 @@ test("Git subdirectories share their own project memory and the global memory, n
   }
   f.store.apply(makeProposal(nested, makeItem("repo-note", "Repository note", { summary: "scope canary project" })));
   f.store.apply(makeProposal(f.project, makeItem("global-note", "Shared note", { summary: "scope canary global", type: "preference" }), { scope: "global" }));
-  const ids = (cwd, scope) => f.store.search("scope canary", { cwd, scope }).map((row) => row.id).sort();
+  const ids = (cwd: string, scope: SearchScope) => f.store.search("scope canary", { cwd, scope }).map((row) => row.id).sort();
   assert.deepEqual({
     projectFromRoot: ids(f.project, "project"),
     projectFromSubdir: ids(nested, "project"),
@@ -180,7 +181,7 @@ test("secret-like content is rejected before creating memory", (t) => {
 
 test("concurrent Node processes leave valid history", async (t) => {
   const f = setup(t);
-  const source = path.join(new URL(".", import.meta.url).pathname, "worker-apply.mjs");
+  const source = path.join(new URL(".", import.meta.url).pathname, "worker-apply.ts");
   await Promise.all([0, 1, 2, 3].map((index) => execFileAsync(process.execPath, [source, f.dataRoot, f.project, String(index)], {
     env: { ...process.env, AI_HARNESS_HOME: f.dataRoot }, timeout: 20000,
   })));

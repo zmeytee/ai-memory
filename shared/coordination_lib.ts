@@ -4,7 +4,7 @@ import { DatabaseSync } from "node:sqlite";
 
 let depth = 0;
 
-export function withFileLock(dataRoot, name, callback) {
+export function withFileLock<Result>(dataRoot: string, _name: string, callback: () => Result): Result {
   if (depth > 0) {
     depth += 1;
     try {

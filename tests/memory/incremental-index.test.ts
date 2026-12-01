@@ -1,36 +1,37 @@
-import test from "node:test";
+import test, { type TestContext } from "node:test";
 import assert from "node:assert/strict";
 import fs from "node:fs";
 import path from "node:path";
 import { DatabaseSync } from "node:sqlite";
-import { MemoryStore } from "../../shared/memory_lib.mjs";
-import { filesUnder, fixture, topicPath, writeJson } from "./helpers.mjs";
+import { MemoryStore } from "../../shared/memory_lib.ts";
+import { filesUnder, fixture, topicPath, writeJson } from "./helpers.ts";
+import type { MemoryScope, Proposal, UpsertItem } from "../../shared/types.ts";
 
-function setup(t) {
+function setup(t: TestContext) {
   const f = fixture(t);
   return { ...f, store: new MemoryStore(f.dataRoot) };
 }
 
-function proposal(project, id = "memory-one", title = "Memory one", options = {}) {
-  const item = {
+function proposal(project: string, id = "memory-one", title = "Memory one", options: { content?: string; scope?: MemoryScope } = {}) {
+  const item: UpsertItem = {
     operation: "upsert", id, type: "decision", title, summary: title,
     content: options.content || "AI-harness uses ComponentContext and incremental memory.",
     tags: ["memory"], sources: [{ type: "file", value: "docs/memory.md" }],
   };
   const scope = options.scope || "project";
-  const result = { scope, reason: "test", items: [item] };
+  const result: Proposal & { items: UpsertItem[] } = { scope, reason: "test", items: [item] };
   if (scope === "project") result.project_root = project;
   return result;
 }
 
-function indexPath(f, scope = "project") {
+function indexPath(f: ReturnType<typeof setup>, scope: MemoryScope = "project") {
   if (scope === "global") return path.join(f.dataRoot, "state", "indexes", "global.sqlite");
   const matches = filesUnder(path.join(f.dataRoot, "state", "indexes")).filter((file) => file.startsWith(path.join(f.dataRoot, "state", "indexes", "project-")) && file.endsWith(".sqlite"));
   assert.equal(matches.length, 1);
   return matches[0];
 }
 
-function state(f) {
+function state(f: ReturnType<typeof setup>) {
   const db = new DatabaseSync(indexPath(f), { readOnly: true });
   try {
     return Object.fromEntries(db.prepare("SELECT key, value FROM index_state").all().map((row) => [row.key, row.value]));
@@ -39,10 +40,12 @@ function state(f) {
   }
 }
 
-function contentHash(f, id = "memory-two") {
+function contentHash(f: ReturnType<typeof setup>, id = "memory-two") {
   const db = new DatabaseSync(indexPath(f), { readOnly: true });
   try {
-    return db.prepare("SELECT content_hash FROM topics WHERE topic_id = ? AND archived = 0").get(id).content_hash;
+    const row = db.prepare("SELECT content_hash FROM topics WHERE topic_id = ? AND archived = 0").get(id);
+    assert.ok(row);
+    return row.content_hash;
   } finally {
     db.close();
   }

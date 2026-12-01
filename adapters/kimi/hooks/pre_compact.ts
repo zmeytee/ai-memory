@@ -1,5 +1,5 @@
 import fs from "node:fs";
-import { recordObservation, validPayload } from "../../../shared/observations.mjs";
+import { requestCompactionCheckpoint, validPayload } from "../../../shared/observations.ts";
 
 function main() {
   let payload;
@@ -10,7 +10,7 @@ function main() {
   }
   if (!validPayload(payload)) return 0;
   try {
-    recordObservation(payload);
+    requestCompactionCheckpoint(payload);
   } catch {}
   return 0;
 }

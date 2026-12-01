@@ -1,5 +1,5 @@
 import fs from "node:fs";
-import { recordSubagentCompletion, validPayload } from "../../../shared/observations.mjs";
+import { recordSubagentCompletion, validPayload } from "../../../shared/observations.ts";
 
 function main() {
   let payload;

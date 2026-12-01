@@ -1,20 +1,21 @@
-import test from "node:test";
+import test, { type TestContext } from "node:test";
 import assert from "node:assert/strict";
 import fs from "node:fs";
 import path from "node:path";
-import { MemoryStore } from "../../shared/memory_lib.mjs";
-import { fixture, topicPath } from "./helpers.mjs";
+import { MemoryStore } from "../../shared/memory_lib.ts";
+import { fixture, topicPath } from "./helpers.ts";
+import type { UpsertItem } from "../../shared/types.ts";
 
-function setup(t) {
+function setup(t: TestContext) {
   const f = fixture(t);
-  const store = new MemoryStore(f.dataRoot);
+  const store = new MemoryStore(f.dataRoot) as MemoryStore & { _loadActive?: () => never; _snapshotScope?: () => never };
   store._loadActive = () => { throw new Error("full active scan"); };
   store._snapshotScope = () => { throw new Error("full scope snapshot"); };
   return { ...f, store };
 }
 
-function item(id, title, revision) {
-  const result = {
+function item(id: string, title: string, revision?: number) {
+  const result: UpsertItem = {
     operation: "upsert", id, type: "decision", title, summary: title, content: title,
     sources: [{ type: "file", value: "docs/memory.md" }],
   };
@@ -22,7 +23,7 @@ function item(id, title, revision) {
   return result;
 }
 
-function apply(f, items) {
+function apply(f: ReturnType<typeof setup>, items: UpsertItem[]) {
   return f.store.apply({ scope: "project", project_root: f.project, reason: "targeted test", items });
 }
 

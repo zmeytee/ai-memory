@@ -1,34 +1,32 @@
 import fs from "node:fs";
 import path from "node:path";
-import { atomicWrite } from "./fs_lib.mjs";
+import { atomicWrite } from "./fs_lib.ts";
 
 export class ScopeTransaction {
-  constructor() {
-    this.snapshots = new Map();
-    this.created = new Set();
-  }
+  snapshots = new Map<string, Buffer | null>();
+  created = new Set<string>();
 
-  capture(file) {
+  capture(file: string) {
     const target = path.resolve(file);
     if (!this.snapshots.has(target)) {
       this.snapshots.set(target, fs.existsSync(target) ? fs.readFileSync(target) : null);
     }
   }
 
-  write(file, content) {
+  write(file: string, content: string | Buffer) {
     const target = path.resolve(file);
     this.capture(target);
     if (!fs.existsSync(target)) this.created.add(target);
     atomicWrite(target, content);
   }
 
-  delete(file) {
+  delete(file: string) {
     const target = path.resolve(file);
     this.capture(target);
     if (fs.existsSync(target)) fs.unlinkSync(target);
   }
 
-  append(file, line) {
+  append(file: string, line: string) {
     const target = path.resolve(file);
     this.capture(target);
     if (!fs.existsSync(target)) this.created.add(target);

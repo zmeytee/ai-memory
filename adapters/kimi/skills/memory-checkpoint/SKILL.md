@@ -10,7 +10,7 @@ description: Use when durable knowledge appears during work, the user asks to re
 1. Выбери scope: `global` — предпочтения и знания, не привязанные к конкретному проекту; `project` — решения и факты текущего проекта. Найди существующую тему:
 
 ```bash
-node "${KIMI_SKILL_DIR}/../../../../shared/run.mjs" search "<ключевые слова>" --cwd "$PWD" --scope auto --json
+node "${KIMI_SKILL_DIR}/../../../../shared/run.ts" search "<ключевые слова>" --cwd "$PWD" --scope auto --json
 ```
 
 2. Прочитай только найденные темы. Составь proposal по `${KIMI_SKILL_DIR}/../../../../shared/proposal-format.md` и запиши его инструментом Write в `~/.ai-memory/state/proposals/`.
@@ -26,8 +26,8 @@ node "${KIMI_SKILL_DIR}/../../../../shared/run.mjs" search "<ключевые с
 3. Примени и проверь:
 
 ```bash
-node "${KIMI_SKILL_DIR}/../../../../shared/run.mjs" apply <proposal.json> --cwd "$PWD"
-node "${KIMI_SKILL_DIR}/../../../../shared/run.mjs" search "<проверочная фраза>" --cwd "$PWD" --scope auto
+node "${KIMI_SKILL_DIR}/../../../../shared/run.ts" apply <proposal.json> --cwd "$PWD"
+node "${KIMI_SKILL_DIR}/../../../../shared/run.ts" search "<проверочная фраза>" --cwd "$PWD" --scope auto
 ```
 
 `duplicates` означает, что повтор ничего не изменил. Ошибку revision/conflict не обходи: перечитай тему и исправь proposal.

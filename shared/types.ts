@@ -87,9 +87,84 @@ export interface Proposal {
   items: ProposalItem[];
 }
 
+export interface Scope {
+  kind: MemoryScope;
+  id: string;
+  root: string;
+}
+
+export interface Topic {
+  meta: TopicMetadata;
+  body: string;
+}
+
+export interface StoredTopic extends Topic {
+  path: string;
+  raw: string;
+}
+
+export interface ApplyResult {
+  written: string[];
+  duplicates: string[];
+  archived: string[];
+  scope: MemoryScope;
+  project_id: string;
+}
+
+export interface MemoryConfig {
+  schema_version: number;
+  auto_checkpoint: boolean;
+  min_edit_events: number;
+  min_research_events: number;
+  min_subagent_events?: number;
+  request_cooldown_seconds: number;
+  index_sync_seconds: number;
+  history_keep_revisions: number;
+  max_index_bytes: Record<MemoryScope, number>;
+  max_topic_chars: number;
+  max_observation_events: number;
+  task_pattern: string;
+}
+
+export type StoredConfig = Partial<Omit<MemoryConfig, "max_index_bytes">> & {
+  max_index_bytes?: Partial<MemoryConfig["max_index_bytes"]>;
+};
+
+export interface SearchOptions {
+  cwd?: string | null;
+  scope?: SearchScope;
+  limit?: number;
+  includeArchived?: boolean;
+}
+
 export interface SessionPayload {
   session_id: string;
   cwd: string;
+}
+
+export interface ObservationPayload extends SessionPayload {
+  tool_name?: string;
+  tool_input?: { path?: string; file_path?: string; url?: string };
+}
+
+export type Observation = { at: number; checkpoint_request_id?: string } & (
+  | { kind: "edit"; file: string }
+  | { kind: "research"; source: string }
+  | { kind: "subagent" }
+);
+
+export interface ObservationState {
+  version?: number;
+  session_id: string;
+  cwd?: string;
+  events?: Observation[];
+  pending?: boolean;
+  force?: boolean;
+  requested_at?: number;
+  last_ack_at?: number;
+  last_ack_reason?: string;
+  compact_requested_at?: number;
+  checkpoint_request?: { id: string; forced: boolean };
 }
 
 export interface CheckpointRequest {

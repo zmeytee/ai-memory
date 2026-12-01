@@ -1,24 +1,25 @@
-import test from "node:test";
+import test, { type TestContext } from "node:test";
 import assert from "node:assert/strict";
 import fs from "node:fs";
 import path from "node:path";
 import { gunzipSync } from "node:zlib";
-import { MemoryStore } from "../../shared/memory_lib.mjs";
-import { fixture, filesUnder, topicPath } from "./helpers.mjs";
+import { MemoryStore } from "../../shared/memory_lib.ts";
+import { fixture, filesUnder, topicPath } from "./helpers.ts";
+import type { UpsertItem } from "../../shared/types.ts";
 
-function setup(t) {
+function setup(t: TestContext) {
   const f = fixture(t);
   return { ...f, store: new MemoryStore(f.dataRoot) };
 }
 
-function item(id, title, content, overrides = {}) {
+function item(id: string, title: string, content: string, overrides: Partial<UpsertItem> = {}): UpsertItem {
   return {
     operation: "upsert", id, type: "decision", title, summary: title, content,
     sources: [{ type: "file", value: "docs/memory.md" }], ...overrides,
   };
 }
 
-function apply(f, items) {
+function apply(f: ReturnType<typeof setup>, items: UpsertItem | UpsertItem[]) {
   return f.store.apply({ scope: "project", project_root: f.project, reason: "retrieval test", items: Array.isArray(items) ? items : [items] });
 }
 
@@ -65,6 +66,7 @@ test("MEMORY uses source time and avoids duplicate summary", (t) => {
   const lines = fs.readFileSync(path.join(path.dirname(file), "..", "MEMORY.md"), "utf8").split("\n");
   const older = lines.find((line) => line.includes("Older title"));
   const newer = lines.find((line) => line.includes("Newer title"));
+  assert.ok(older && newer);
   assert.ok(lines.indexOf(newer) < lines.indexOf(older));
   assert.equal(older.split("Older title").length - 1, 1);
   assert.ok(!older.includes("—"));
@@ -83,7 +85,9 @@ test("usage and doctor are updated", (t) => {
   f.store.search("AI-harness", { cwd: f.project, scope: "project" });
   const report = f.store.doctor(f.project);
   assert.equal(report.schema_version, 2);
-  const index = Object.entries(report.indexes).find(([key]) => key !== "global")[1];
+  const projectIndex = Object.entries(report.indexes).find(([key]) => key !== "global");
+  assert.ok(projectIndex);
+  const [, index] = projectIndex;
   assert.ok(index.last_full_rebuild_at);
   assert.ok(index.usage_count >= 1);
 });

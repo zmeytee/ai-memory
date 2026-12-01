@@ -3,9 +3,9 @@ import assert from "node:assert/strict";
 import fs from "node:fs";
 import os from "node:os";
 import path from "node:path";
-import { dataRoot } from "../../shared/observations.mjs";
-import { runtimeReport } from "../../shared/runtime_lib.mjs";
-import { environment, fixture, runCli } from "./helpers.mjs";
+import { dataRoot } from "../../shared/observations.ts";
+import { runtimeReport } from "../../shared/runtime_lib.ts";
+import { environment, fixture, runCli } from "./helpers.ts";
 
 test("setup validates current Node and FTS5 without runtime.json", (t) => {
   const f = fixture(t);

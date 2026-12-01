@@ -1,18 +1,43 @@
-import test from "node:test";
+import test, { type TestContext } from "node:test";
+import type { ExtensionAPI } from "@earendil-works/pi-coding-agent";
 import assert from "node:assert/strict";
 import fs from "node:fs";
 import path from "node:path";
-import { MemoryStore } from "../../shared/memory_lib.mjs";
+import { MemoryStore } from "../../shared/memory_lib.ts";
 import {
   dataRoot,
   recordObservation,
   stateFor,
-} from "../../shared/observations.mjs";
-import { fixture, filesUnder, makeItem, makeProposal, writeJson } from "../memory/helpers.mjs";
+} from "../../shared/observations.ts";
+import { fixture, filesUnder, makeItem, makeProposal, writeJson } from "../memory/helpers.ts";
 
-const extensionPath = new URL("../../adapters/pi/extension.ts", import.meta.url);
+const extensionPath = new URL("../../adapters/pi/extension.ts", import.meta.url).href;
 
-async function setup(t) {
+type StubContext = {
+  cwd: string;
+  sessionManager: { getSessionId(): string };
+  ui: { notify(message: string, level: string): void };
+};
+type StubMessage = { role: string; content: string; display?: boolean; details?: { request_id: string } };
+type StubHandler = (event: Record<string, unknown>, ctx: StubContext) => Promise<{ messages: StubMessage[] } | undefined>;
+type StubToolDetails = {
+  status: string;
+  results?: ReturnType<MemoryStore["search"]>;
+  topic?: ReturnType<MemoryStore["readTopic"]>;
+  outcome?: string;
+  written?: string[];
+};
+type StubTool = {
+  name: string;
+  parameters: { type: string };
+  execute(id: string, input: unknown, signal: undefined, update: undefined, ctx: StubContext): Promise<{
+    details: StubToolDetails;
+    content: { type: "text"; text: string }[];
+    isError?: boolean;
+  }>;
+};
+
+async function setup(t: TestContext) {
   const f = fixture(t);
   const previousRoot = process.env.AI_HARNESS_HOME;
   process.env.AI_HARNESS_HOME = f.dataRoot;
@@ -20,37 +45,39 @@ async function setup(t) {
     if (previousRoot === undefined) delete process.env.AI_HARNESS_HOME;
     else process.env.AI_HARNESS_HOME = previousRoot;
   });
-  const { default: register } = await import(extensionPath);
-  const handlers = new Map();
-  const tools = new Map();
-  const commands = new Map();
-  const notifications = [];
-  const inactiveTools = new Set();
+  const { default: register } = await import(extensionPath) as typeof import("../../adapters/pi/extension.ts");
+  const handlers = new Map<string, StubHandler>();
+  const tools = new Map<string, StubTool>();
+  const commands = new Map<string, { handler(args: string, ctx: StubContext): Promise<void> }>();
+  const notifications: { message: string; level: string }[] = [];
+  const inactiveTools = new Set<string>();
   const pi = {
     getActiveTools() {
       return [...tools.keys()].filter((name) => !inactiveTools.has(name));
     },
-    on(name, handler) {
+    on(name: string, handler: StubHandler) {
       handlers.set(name, handler);
     },
-    registerTool(definition) {
+    registerTool(definition: StubTool) {
       tools.set(definition.name, definition);
     },
-    registerCommand(name, definition) {
+    registerCommand(name: string, definition: { handler(args: string, ctx: StubContext): Promise<void> }) {
       commands.set(name, definition);
     },
   };
-  register(pi);
-  const ctx = {
+  register(pi as unknown as ExtensionAPI);
+  const ctx: StubContext = {
     cwd: f.project,
     sessionManager: { getSessionId: () => "pi-test" },
     ui: { notify: (message, level) => notifications.push({ message, level }) },
   };
-  const execute = (name, params) => tools.get(name).execute("call-test", params, undefined, undefined, ctx);
+  const execute = (name: string, params: unknown) => tools.get(name)!.execute("call-test", params, undefined, undefined, ctx);
   return { ...f, handlers, tools, commands, notifications, inactiveTools, ctx, execute };
 }
 
-function seed(f, id = "shared-topic") {
+type Fixture = Awaited<ReturnType<typeof setup>>;
+
+function seed(f: Fixture, id = "shared-topic") {
   const store = new MemoryStore(f.dataRoot);
   store.apply(makeProposal(f.project, makeItem(id, "Shared memory topic")));
   return store;
@@ -61,7 +88,7 @@ function promptEvent(prompt = "shared memory") {
     messageType: "user",
     prompt,
     systemPrompt: "original system prompt",
-    systemPromptOptions: { sections: { existing: "keep me" } },
+    systemPromptOptions: { sections: { existing: "keep me" } as Record<string, string> },
   };
 }
 
@@ -79,7 +106,7 @@ test("Pi registers memory tools, lifecycle events and setup commands", async (t)
 test("Pi reuses one bounded memory snapshot across fresh prompts without replacing the system prompt", async (t) => {
   const f = await setup(t);
   const store = seed(f);
-  const start = f.handlers.get("before_agent_start");
+  const start = f.handlers.get("before_agent_start")!;
   const first = promptEvent();
   assert.equal(await start(first, f.ctx), undefined);
   const section = first.systemPromptOptions.sections["memory-pi"];
@@ -106,13 +133,13 @@ test("Pi rebuilds the memory section when a session starts for another project",
   const other = path.join(f.root, "other-project");
   fs.mkdirSync(other);
   store.apply(makeProposal(other, makeItem("other-topic", "Other project memory topic")));
-  const start = f.handlers.get("before_agent_start");
+  const start = f.handlers.get("before_agent_start")!;
   const first = promptEvent();
   await start(first, f.ctx);
   assert.match(first.systemPromptOptions.sections["memory-pi"], /Shared memory topic/);
 
   const otherContext = { ...f.ctx, cwd: other, sessionManager: { getSessionId: () => "pi-other" } };
-  await f.handlers.get("session_start")({ reason: "resume" }, otherContext);
+  await f.handlers.get("session_start")!({ reason: "resume" }, otherContext);
   const second = promptEvent("Other project memory");
   await start(second, otherContext);
   const section = second.systemPromptOptions.sections["memory-pi"];
@@ -126,7 +153,7 @@ test("Pi child sessions retain direct memory access", async (t) => {
   const f = await setup(t);
   seed(f);
   const current = promptEvent();
-  await f.handlers.get("before_agent_start")(current, f.ctx);
+  await f.handlers.get("before_agent_start")!(current, f.ctx);
   assert.match(current.systemPromptOptions.sections["memory-pi"], /Shared memory topic/);
   assert.ok(f.tools.has("memory_search"));
 });
@@ -136,12 +163,12 @@ test("memory_search and memory_read use the shared Markdown store", async (t) =>
   seed(f);
   const found = await f.execute("memory_search", { query: "Shared memory", scope: "auto", limit: 5 });
   assert.equal(found.details.status, "ok");
-  assert.equal(found.details.results[0].id, "shared-topic");
+  assert.equal(found.details.results?.[0]?.id, "shared-topic");
   assert.match(found.content[0].text, /shared-topic/);
   const read = await f.execute("memory_read", { id: "shared-topic", scope: "auto" });
   assert.equal(read.details.status, "ok");
-  assert.equal(read.details.topic.meta.id, "shared-topic");
-  assert.match(read.details.topic.content, /Store concise decisions/);
+  assert.equal(read.details.topic?.meta.id, "shared-topic");
+  assert.match(read.details.topic?.content || "", /Store concise decisions/);
 });
 
 test("memory_read rejects an unknown or path-like id without reading a file", async (t) => {
@@ -181,25 +208,25 @@ test("memory_checkpoint reports validation errors without breaking Pi", async (t
 
 test("Pi observes only successful edit metadata and clears pending calls", async (t) => {
   const f = await setup(t);
-  const start = f.handlers.get("tool_execution_start");
-  const end = f.handlers.get("tool_execution_end");
+  const start = f.handlers.get("tool_execution_start")!;
+  const end = f.handlers.get("tool_execution_end")!;
   const target = path.join(f.project, "Feature.kt");
   await start({ toolCallId: "edit-1", toolName: "write", args: { path: target, content: "DO NOT STORE THIS CONTENT" } }, f.ctx);
   await end({ toolCallId: "edit-1", toolName: "write", result: {}, isError: false }, f.ctx);
   const state = stateFor(f.dataRoot, "pi-test");
-  assert.deepEqual(state.events.map((event) => event.file), ["Feature.kt"]);
+  assert.deepEqual(state.events?.map((event) => event.kind === "edit" ? event.file : undefined), ["Feature.kt"]);
   assert.ok(!JSON.stringify(state).includes("DO NOT STORE THIS CONTENT"));
   await start({ toolCallId: "edit-2", toolName: "edit", args: { path: target } }, f.ctx);
   await end({ toolCallId: "edit-2", toolName: "edit", result: {}, isError: true }, f.ctx);
-  assert.equal(stateFor(f.dataRoot, "pi-test").events.length, 1);
-  await f.handlers.get("session_shutdown")({}, f.ctx);
+  assert.equal(stateFor(f.dataRoot, "pi-test").events?.length, 1);
+  await f.handlers.get("session_shutdown")!({}, f.ctx);
   await end({ toolCallId: "edit-1", toolName: "write", result: {}, isError: false }, f.ctx);
-  assert.equal(stateFor(f.dataRoot, "pi-test").events.length, 1);
+  assert.equal(stateFor(f.dataRoot, "pi-test").events?.length, 1);
 });
 
 test("Pi compaction requests checkpoint using metadata only", async (t) => {
   const f = await setup(t);
-  const result = await f.handlers.get("session_before_compact")({ reason: "manual", branchEntries: [{ content: "not copied" }] }, f.ctx);
+  const result = await f.handlers.get("session_before_compact")!({ reason: "manual", branchEntries: [{ content: "not copied" }] }, f.ctx);
   assert.equal(result, undefined);
   const state = stateFor(f.dataRoot, "pi-test");
   assert.equal(state.force, true);
@@ -208,20 +235,20 @@ test("Pi compaction requests checkpoint using metadata only", async (t) => {
   assert.deepEqual(filesUnder(f.dataRoot).filter((file) => file.endsWith("wire.jsonl")), []);
 });
 
-function observeEdit(f, file) {
+function observeEdit(f: Fixture, file: string) {
   recordObservation({ session_id: "pi-test", cwd: f.project, tool_name: "Edit", tool_input: { path: path.join(f.project, file) } });
 }
 
-const beginRun = (f) => f.handlers.get("before_agent_start")(promptEvent(), f.ctx);
+const beginRun = (f: Fixture) => f.handlers.get("before_agent_start")!(promptEvent(), f.ctx);
 const providerContext = () => ({ messages: [{ role: "system", content: "keep me", timestamp: 0 }, { role: "user", content: "User task", timestamp: 0 }] });
-const forModel = (f, event = providerContext()) => f.handlers.get("context_with_system")?.(event, f.ctx);
-const topicFiles = (f) => filesUnder(path.join(f.dataRoot, "memory")).filter((file) => path.basename(path.dirname(file)) === "topics");
+const forModel = (f: Fixture, event = providerContext()) => f.handlers.get("context_with_system")?.(event, f.ctx);
+const topicFiles = (f: Fixture) => filesUnder(path.join(f.dataRoot, "memory")).filter((file) => path.basename(path.dirname(file)) === "topics");
 
-async function autoRequestId(f) {
+async function autoRequestId(f: Fixture) {
   await beginRun(f);
   const message = (await forModel(f))?.messages.at(-1);
   const id = message?.details?.request_id;
-  assert.equal(typeof id, "string", "The checkpoint request is correlated with its acknowledgement");
+  assert.ok(message && typeof id === "string", "The checkpoint request is correlated with its acknowledgement");
   assert.ok(message.content.includes(id));
   assert.match(message.content, /no_durable_knowledge/);
   return id;
@@ -246,19 +273,21 @@ test("Pi sends one transient checkpoint in normal provider requests and stops of
   const event = providerContext();
   const first = await forModel(f, event);
   assert.equal(event.messages.length, 2, "the transcript is not mutated");
-  assert.deepEqual(first?.messages.slice(0, 2), event.messages);
+  assert.ok(first);
+  assert.deepEqual(first.messages.slice(0, 2), event.messages);
   assert.equal(first.messages.length, 3);
   const note = first.messages.at(-1);
+  assert.ok(note?.details);
   assert.equal(note.role, "custom");
   assert.equal(note.display, false);
   assert.match(note.content, /memory_checkpoint/);
   assert.match(note.content, /итог/);
-  assert.equal((await forModel(f)).messages.at(-1).details.request_id, note.details.request_id);
+  assert.equal((await forModel(f))?.messages.at(-1)?.details?.request_id, note.details.request_id);
   const ack = await f.execute("memory_checkpoint", { request_id: note.details.request_id, outcome: "no_durable_knowledge" });
   assert.equal(ack.details.status, "ok");
   observeEdit(f, "AfterAck.kt");
   assert.equal(await forModel(f), undefined, "one automatic batch per run even when new events arrive");
-  await f.handlers.get("agent_settled")({}, f.ctx);
+  await f.handlers.get("agent_settled")!({}, f.ctx);
   assert.equal(await forModel(f), undefined);
   assert.notEqual(await autoRequestId(f), note.details.request_id);
 });
@@ -311,7 +340,7 @@ for (const outcome of ["no_durable_knowledge", "checkpointed"]) {
     assert.equal(result.details.outcome, outcome);
     if (outcome === "checkpointed") assert.deepEqual(result.details.written, ["new-knowledge"]);
     const state = stateFor(f.dataRoot, "pi-test");
-    assert.deepEqual(state.events.map((event) => event.file), ["New.kt"]);
+    assert.deepEqual(state.events?.map((event) => event.kind === "edit" ? event.file : undefined), ["New.kt"]);
     assert.equal(state.pending, true);
 
     const nextId = await autoRequestId(f);
@@ -349,7 +378,7 @@ test("Pi can retry an unacknowledged compaction request and preserves a newer co
   const f = await setup(t);
   let now = Date.now();
   t.mock.method(Date, "now", () => now);
-  const compact = () => f.handlers.get("session_before_compact")({}, f.ctx);
+  const compact = () => f.handlers.get("session_before_compact")!({}, f.ctx);
   await compact();
   const first = await autoRequestId(f);
   await beginRun(f);
@@ -367,10 +396,10 @@ test("Pi can retry an unacknowledged compaction request and preserves a newer co
 test("Pi setup and doctor commands report runtime and shared memory health", async (t) => {
   const f = await setup(t);
   seed(f);
-  await f.commands.get("memory:setup").handler("", f.ctx);
-  assert.match(f.notifications.at(-1).message, /Node\.js/);
-  await f.commands.get("memory:doctor").handler("", f.ctx);
-  assert.match(f.notifications.at(-1).message, /active/);
+  await f.commands.get("memory:setup")!.handler("", f.ctx);
+  assert.match(f.notifications.at(-1)?.message || "", /Node\.js/);
+  await f.commands.get("memory:doctor")!.handler("", f.ctx);
+  assert.match(f.notifications.at(-1)?.message || "", /active/);
   assert.equal(dataRoot(), fs.realpathSync(f.dataRoot));
   assert.ok(fs.existsSync(f.dataRoot));
 });

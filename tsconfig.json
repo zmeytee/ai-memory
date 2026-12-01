@@ -7,7 +7,6 @@
     "erasableSyntaxOnly": true,
     "verbatimModuleSyntax": true,
     "allowImportingTsExtensions": true,
-    "allowJs": true,
     "skipLibCheck": true,
     "types": ["node"]
   },

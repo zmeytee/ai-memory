@@ -9,7 +9,7 @@ whenToUse: Before work that depends on prior context, especially before changing
 Начни с узкого запроса, затем попробуй синоним или точное имя компонента:
 
 ```bash
-node "${KIMI_SKILL_DIR}/../../../../shared/run.mjs" search "<запрос>" --cwd "$PWD" --scope auto --limit 5 --json
+node "${KIMI_SKILL_DIR}/../../../../shared/run.ts" search "<запрос>" --cwd "$PWD" --scope auto --limit 5 --json
 ```
 
 - `project` — только текущий проект; `global` — общие предпочтения и знания вне проектов; `auto` — оба scope, без памяти других проектов.

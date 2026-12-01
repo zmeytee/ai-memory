@@ -28,7 +28,7 @@ Kimi загружает только свои Skills, commands, hooks и system 
 
 ## Runtime и зависимости
 
-Нужен **Node.js 24+** на PATH. Используются встроенные `node:sqlite`, `node:fs`, `node:crypto` и `node:zlib`. Дополнительных language runtimes и npm runtime dependencies нет. Pi-адаптер использует обычный JSON Schema, поэтому host-provided packages импортировать не требуется.
+Нужен **Node.js 24+** на PATH. Kimi запускает `.ts` напрямую через Node.js, а Pi загружает TypeScript-расширение своим загрузчиком. Используются встроенные `node:sqlite`, `node:fs`, `node:crypto` и `node:zlib`. Сборка и npm runtime-зависимости не требуются. Типы API Pi нужны только для проверки при разработке.
 
 Git необязателен: он объединяет worktree в один project id; без Git идентификатором служит текущий каталог.
 
@@ -36,7 +36,7 @@ Git необязателен: он объединяет worktree в один pro
 
 `AI_HARNESS_HOME` задаёт общий корень памяти. Оставьте значение по умолчанию `~/.ai-memory` на всех хостах, чтобы Kimi и Pi читали и изменяли одну память, а не два отдельных архива.
 
-Начиная с 0.6.0 этот каталог выделен только для плагина памяти. При обновлении с 0.5.0 прежний `~/.ai-harness` автоматически не удаляется. Чтобы временно продолжить использовать его без миграции, задайте `AI_HARNESS_HOME=$HOME/.ai-harness`. Для перехода копируйте durable `memory/`, `config.json` и HANDOFF в новый корень, затем выполните `node shared/run.mjs reindex`; live SQLite и session state не копируются.
+Начиная с 0.6.0 этот каталог выделен только для плагина памяти. При обновлении с 0.5.0 прежний `~/.ai-harness` автоматически не удаляется. Чтобы временно продолжить использовать его без миграции, задайте `AI_HARNESS_HOME=$HOME/.ai-harness`. Для перехода копируйте durable `memory/`, `config.json` и HANDOFF в новый корень, затем выполните `node shared/run.ts reindex`; live SQLite и session state не копируются.
 
 ## Установка в Kimi Code
 
@@ -125,19 +125,21 @@ Hooks накапливают Edit/Write/FetchURL/WebSearch без содержи
 
 ## CLI общего core
 
-Из корня репозитория:
+Из корня репозитория, без сборки:
 
 ```bash
-node shared/run.mjs setup --json
-node shared/run.mjs init
-node shared/run.mjs context --cwd /path/to/project --query "текущая задача"
-node shared/run.mjs search "диспетчер" --cwd /path/to/project --scope auto
-node shared/run.mjs doctor
-node shared/run.mjs reindex
-node shared/run.mjs compact-history --keep-revisions 20
-node shared/run.mjs migrate-v2 --dry-run
-node shared/run.mjs migrate-v2 --apply
+node shared/run.ts setup --json
+node shared/run.ts init
+node shared/run.ts context --cwd /path/to/project --query "текущая задача"
+node shared/run.ts search "диспетчер" --cwd /path/to/project --scope auto
+node shared/run.ts doctor
+node shared/run.ts reindex
+node shared/run.ts compact-history --keep-revisions 20
+node shared/run.ts migrate-v2 --dry-run
+node shared/run.ts migrate-v2 --apply
 ```
+
+Старые `shared/run.mjs`, `shared/memory_lib.mjs` и `shared/fs_lib.mjs` оставлены как входы для существующих скриптов. Они перенаправляют в TypeScript-реализацию; новая интеграция использует `.ts`.
 
 ## Хранение и перенос
 
@@ -158,7 +160,7 @@ node shared/run.mjs migrate-v2 --apply
 
 Markdown — источник истины. `MEMORY.md` ограничен; архив в обычный поиск не входит. Изменения сохраняются в `history/events.jsonl` и snapshots. `compact-history` оставляет последние 20 snapshots как Markdown, старые проверяет gzip и переносит в `history/archive/YYYY/`.
 
-SQLite-файлы можно восстановить командой `node shared/run.mjs reindex`. Между устройствами переносите durable Markdown и конфигурацию, а не live SQLite или временное состояние сессий. Перенос без привязки к локальным путям — отдельный этап в [плане развития](docs/roadmap.md).
+SQLite-файлы можно восстановить командой `node shared/run.ts reindex`. Между устройствами переносите durable Markdown и конфигурацию, а не live SQLite или временное состояние сессий. Перенос без привязки к локальным путям — отдельный этап в [плане развития](docs/roadmap.md).
 
 Исправление project id для подпапок не переносит существующие темы. Если старая версия записала их под ошибочным id, они остаются в прежнем scope; не объединяйте такие scope без проверки принадлежности тем.
 

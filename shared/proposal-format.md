@@ -27,7 +27,7 @@
       "confidence": "verified",
       "aliases": ["auto-memory", "автопамять", "dispatcher", "диспетчер"],
       "anchors": {
-        "files": ["shared/memory_lib.mjs"],
+        "files": ["shared/memory_lib.ts"],
         "symbols": ["MemoryStore"],
         "tasks": ["BAND-XXXX"],
         "urls": []

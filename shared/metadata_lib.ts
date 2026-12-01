@@ -1,3 +1,5 @@
+import type { Anchors, TopicMetadata } from "./types.ts";
+
 export const DEFAULT_TASK_PATTERN = "\\b[A-Z][A-Z0-9]{1,19}-\\d+\\b";
 
 const FILE_PATTERN = /(?<![\w./-])[\w./-]+\.(?:kt|kts|java|py|mjs|js|ts|md|json|toml|xml|ya?ml|gradle)\b/gi;
@@ -11,11 +13,11 @@ export function nowIso() {
   return new Date().toISOString().replace(/\.\d{3}Z$/, "Z");
 }
 
-function matches(pattern, text) {
+function matches(pattern: RegExp, text: string) {
   return Array.from(text.matchAll(pattern), (match) => match[0]);
 }
 
-export function extractAnchors(text, taskPattern = DEFAULT_TASK_PATTERN) {
+export function extractAnchors(text: string, taskPattern = DEFAULT_TASK_PATTERN): Required<Anchors> {
   const files = matches(FILE_PATTERN, text).filter((value) => !value.startsWith("http://") && !value.startsWith("https://"));
   const symbols = matches(SYMBOL_PATTERN, text).filter((value) => {
     if (value.startsWith("http") || value.startsWith("www")) return false;
@@ -34,7 +36,7 @@ export function extractAnchors(text, taskPattern = DEFAULT_TASK_PATTERN) {
   };
 }
 
-export function extractAliases(meta, body, anchors) {
+export function extractAliases(meta: TopicMetadata, body: string, anchors: Anchors) {
   const text = `${meta.title || ""}\n${meta.summary || ""}\n${body}`.toLowerCase();
   const aliases = new Set(meta.aliases || []);
   if (text.includes("auto-memory") || text.includes("автопамять")) {
@@ -54,7 +56,7 @@ export function extractAliases(meta, body, anchors) {
   return [...aliases].sort().slice(0, 100);
 }
 
-export function reviewReasons(meta, body, maxTopicChars = 6000) {
+export function reviewReasons(meta: TopicMetadata, body: string, maxTopicChars = 6000) {
   const reasons = [...(meta.review_reasons || [])];
   if (body.length > Number(maxTopicChars) && !reasons.includes("oversize")) reasons.push("oversize");
   if (STALE_PATTERN.test(body) && !reasons.includes("stale_marker")) reasons.push("stale_marker");
@@ -66,7 +68,7 @@ export function reviewReasons(meta, body, maxTopicChars = 6000) {
   return reasons;
 }
 
-export function enrichTopic(meta, body, options = {}) {
+export function enrichTopic(meta: TopicMetadata, body: string, options: { maxTopicChars?: number; taskPattern?: string; imported?: boolean } = {}) {
   const maxTopicChars = options.maxTopicChars ?? 6000;
   const taskPattern = options.taskPattern || DEFAULT_TASK_PATTERN;
   const imported = options.imported ?? Boolean(meta.import_source_hash);
@@ -75,7 +77,7 @@ export function enrichTopic(meta, body, options = {}) {
   const importedAt = result.imported_at || result.updated || result.created || sourceModified;
   const anchors = extractAnchors(`${result.title || ""}\n${result.summary || ""}\n${body}`, taskPattern);
   for (const [key, values] of Object.entries(result.anchors || {})) {
-    if (["files", "symbols", "tasks", "urls"].includes(key)) {
+    if (key === "files" || key === "symbols" || key === "tasks" || key === "urls") {
       const limit = key === "tasks" || key === "urls" ? 20 : 50;
       anchors[key] = [...new Set([...(anchors[key] || []), ...values])].sort().slice(0, limit);
     }

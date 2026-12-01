@@ -3,7 +3,9 @@ import { createRequire } from "node:module";
 
 const require = createRequire(import.meta.url);
 
-export function runtimeReport(options = {}) {
+type RuntimeOptions = { nodeVersion?: string; sqlite?: boolean; fts5?: boolean; gitAvailable?: boolean };
+
+export function runtimeReport(options: RuntimeOptions = {}) {
   const nodeVersion = options.nodeVersion || process.version;
   const major = Number(nodeVersion.replace(/^v/, "").split(".")[0]);
   const sqlite = options.sqlite === true;
@@ -13,7 +15,7 @@ export function runtimeReport(options = {}) {
   if (!sqlite) issues.push("node:sqlite is unavailable in this Node.js runtime");
   if (sqlite && !fts5) issues.push("SQLite FTS5 is unavailable in this Node.js runtime");
   return {
-    status: issues.length ? "missing" : "ok",
+    status: issues.length ? "missing" as const : "ok" as const,
     node: { version: nodeVersion, major, sqlite, fts5 },
     git: {
       available: options.gitAvailable === true,
@@ -29,7 +31,7 @@ export function detectRuntime() {
   let sqlite = false;
   let fts5 = false;
   try {
-    const { DatabaseSync } = require("node:sqlite");
+    const { DatabaseSync } = require("node:sqlite") as typeof import("node:sqlite");
     sqlite = true;
     const database = new DatabaseSync(":memory:");
     database.exec("CREATE VIRTUAL TABLE memory_kimi_probe USING fts5(content)");

@@ -1,6 +1,6 @@
 {
   "name": "memory-kimi",
-  "version": "0.6.2",
+  "version": "0.7.0",
   "description": "Structured auto-memory for Kimi Code and Pi with a shared core, safe updates and fast retrieval",
   "author": "zmeytee",
   "homepage": "https://github.com/zmeytee/ai-memory",
@@ -16,29 +16,29 @@
     {
       "event": "SessionStart",
       "matcher": "startup|resume",
-      "command": "node ./shared/run.mjs setup --json",
+      "command": "node ./shared/run.ts setup --json",
       "timeout": 15
     },
     {
       "event": "PostToolUse",
       "matcher": "Edit|Write|FetchURL|WebSearch",
-      "command": "node ./adapters/kimi/hooks/observe.mjs",
+      "command": "node ./adapters/kimi/hooks/observe.ts",
       "timeout": 5
     },
     {
       "event": "PreCompact",
       "matcher": "manual|auto",
-      "command": "node ./adapters/kimi/hooks/pre_compact.mjs",
+      "command": "node ./adapters/kimi/hooks/pre_compact.ts",
       "timeout": 5
     },
     {
       "event": "SubagentStop",
-      "command": "node ./adapters/kimi/hooks/subagent_stop.mjs",
+      "command": "node ./adapters/kimi/hooks/subagent_stop.ts",
       "timeout": 5
     },
     {
       "event": "Stop",
-      "command": "node ./adapters/kimi/hooks/stop.mjs",
+      "command": "node ./adapters/kimi/hooks/stop.ts",
       "timeout": 5
     }
   ],

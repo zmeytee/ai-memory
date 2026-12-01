@@ -2,9 +2,19 @@ import test from "node:test";
 import assert from "node:assert/strict";
 import fs from "node:fs";
 import path from "node:path";
-import { PLUGIN_ROOT, filesUnder } from "./helpers.mjs";
+import { PLUGIN_ROOT, environment, filesUnder, fixture, run } from "./helpers.ts";
 
-const manifest = JSON.parse(fs.readFileSync(path.join(PLUGIN_ROOT, "kimi.plugin.json"), "utf8"));
+const manifest = JSON.parse(fs.readFileSync(path.join(PLUGIN_ROOT, "kimi.plugin.json"), "utf8")) as {
+  name: string;
+  version: string;
+  skills: string;
+  commands: string;
+  systemPromptPath: string;
+  sessionStart: { skill: string };
+  agents?: unknown;
+  mcpServers?: unknown;
+  hooks: { event: string; command: string }[];
+};
 const KIMI_ROOT = path.join(PLUGIN_ROOT, "adapters", "kimi");
 
 function productionFiles() {
@@ -30,11 +40,12 @@ test("Kimi manifest uses shared core and its own adapter", () => {
   );
   for (const hook of manifest.hooks) {
     if (hook.event === "SessionStart") {
-      assert.equal(hook.command, "node ./shared/run.mjs setup --json");
+      assert.equal(hook.command, "node ./shared/run.ts setup --json");
     } else {
-      assert.match(hook.command, /^node \.\/adapters\/kimi\/hooks\/[a-z_]+\.mjs$/);
+      assert.match(hook.command, /^node \.\/adapters\/kimi\/hooks\/[a-z_]+\.ts$/);
     }
-    const target = hook.command.match(/^node (\S+)/)[1];
+    const target = hook.command.match(/^node (\S+)/)?.[1];
+    assert.ok(target, hook.command);
     assert.ok(fs.existsSync(path.join(PLUGIN_ROOT, target)), hook.command);
   }
 });
@@ -52,7 +63,7 @@ test("all Kimi skills and commands keep their names", () => {
 });
 
 test("bootstrap, checkpoint and maintenance retain bounded workflow", () => {
-  const read = (name) => fs.readFileSync(path.join(KIMI_ROOT, "skills", name, "SKILL.md"), "utf8");
+  const read = (name: string) => fs.readFileSync(path.join(KIMI_ROOT, "skills", name, "SKILL.md"), "utf8");
   assert.match(read("memory-bootstrap"), /setup/);
   assert.match(read("memory-bootstrap"), /context/);
   assert.match(read("memory-bootstrap"), /не после каждого сообщения/);
@@ -77,20 +88,40 @@ test("plugin has no laptop-specific Claude synchronization", () => {
   assert.equal(fs.existsSync(path.join(KIMI_ROOT, "commands", "sync-claude.md")), false);
   assert.equal(fs.existsSync(path.join(KIMI_ROOT, "skills", "memory-sync-claude")), false);
   for (const file of productionFiles()) {
-    if (![".json", ".md", ".mjs"].includes(path.extname(file))) continue;
+    if (![".json", ".md", ".ts", ".mjs"].includes(path.extname(file))) continue;
     const text = fs.readFileSync(file, "utf8");
     assert.ok(!/sync-claude|migrate-claude|migrateClaude|\.claude\/memory/.test(text), file);
   }
 });
 
-test("plugin contains only JS runtime and no extra language dependency", () => {
+test("plugin uses the Node.js runtime with TypeScript entry points and explicit legacy shims", () => {
   const files = productionFiles();
   assert.deepEqual(files.filter((file) => file.endsWith(".py")), []);
+  assert.deepEqual(files.filter((file) => file.endsWith(".mjs")).map((file) => path.relative(PLUGIN_ROOT, file)).sort(),
+    ["shared/fs_lib.mjs", "shared/memory_lib.mjs", "shared/run.mjs"]);
   for (const file of files) {
-    if (![".json", ".md", ".mjs"].includes(path.extname(file))) continue;
+    if (![".json", ".md", ".ts", ".mjs"].includes(path.extname(file))) continue;
     const text = fs.readFileSync(file, "utf8");
     assert.ok(!/python3?|MEMORY_KIMI_PYTHON|runtime\.json/i.test(text), file);
   }
+});
+
+test("legacy Node entry points forward to the canonical TypeScript modules", (t) => {
+  const f = fixture(t);
+  const env = environment(f.dataRoot);
+  const cli = run(process.execPath, ["shared/run.mjs", "setup", "--json"], { cwd: PLUGIN_ROOT, env });
+  assert.equal(cli.status, 0, cli.stderr);
+  assert.equal(JSON.parse(cli.stdout).status, "ok");
+  const imports = run(process.execPath, ["--input-type=module", "-e", `
+    import assert from 'node:assert/strict';
+    import { MemoryStore as legacyStore } from './shared/memory_lib.mjs';
+    import { MemoryStore } from './shared/memory_lib.ts';
+    import { sha256 as legacyHash } from './shared/fs_lib.mjs';
+    import { sha256 } from './shared/fs_lib.ts';
+    assert.equal(legacyStore, MemoryStore);
+    assert.equal(legacyHash, sha256);
+  `], { cwd: PLUGIN_ROOT, env });
+  assert.equal(imports.status, 0, imports.stderr);
 });
 
 test("Pi package exposes only the Pi adapter without runtime dependencies", () => {

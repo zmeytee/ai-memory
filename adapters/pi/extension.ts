@@ -6,15 +6,15 @@ import type {
   ToolExecutionEndEvent,
   ToolExecutionStartEvent,
 } from "@earendil-works/pi-coding-agent";
-import { MemoryStore } from "../../shared/memory_lib.mjs";
+import { MemoryStore } from "../../shared/memory_lib.ts";
 import {
   claimCheckpointRequest,
   dataRoot,
   finishCheckpoint,
   recordObservation,
   requestCompactionCheckpoint,
-} from "../../shared/observations.mjs";
-import { detectRuntime } from "../../shared/runtime_lib.mjs";
+} from "../../shared/observations.ts";
+import { detectRuntime } from "../../shared/runtime_lib.ts";
 import type { CheckpointInput, CheckpointRequest, SessionPayload } from "../../shared/types.ts";
 type CheckpointRun = { request?: CheckpointRequest | null; acknowledged?: boolean };
 

@@ -1,16 +1,52 @@
 import fs from "node:fs";
 import path from "node:path";
-import { DatabaseSync } from "node:sqlite";
-import { nowIso } from "./metadata_lib.mjs";
-import { jsonStringify, normalizeTitle, sha256 } from "./fs_lib.mjs";
-import { withFileLock } from "./coordination_lib.mjs";
+import { DatabaseSync, type SQLInputValue, type SQLOutputValue } from "node:sqlite";
+import { nowIso } from "./metadata_lib.ts";
+import { jsonStringify, normalizeTitle, sha256 } from "./fs_lib.ts";
+import { withFileLock } from "./coordination_lib.ts";
+import type { Anchors, MemoryConfig, Scope, SearchOptions, StoredTopic } from "./types.ts";
+
+export interface IndexRow {
+  key: string;
+  topic_id: string;
+  path: string;
+  type: string;
+  kind: string;
+  status: string;
+  confidence: string;
+  canonical_question: string;
+  title: string;
+  summary: string;
+  aliases: string;
+  anchors_json: string;
+  tags: string;
+  source_modified: string;
+  imported_at: string;
+  updated: string;
+  verified: string;
+  pinned: number;
+  review_required: number;
+  review_reasons: string;
+  content: string;
+  content_hash: string;
+  mtime_ns: number | string;
+  size: number;
+  archived: number;
+  usage_count: number;
+  last_used_at: string | null;
+  normalized_title: string;
+}
+
+type TopicUsage = Pick<IndexRow, "usage_count" | "last_used_at">;
+type WritableIndexRow = Omit<IndexRow, "mtime_ns"> & { anchors: string; mtime_ns: number | bigint };
+type ReviewCandidate = Pick<IndexRow, "topic_id" | "title" | "summary" | "source_modified" | "path" | "review_reasons">;
 
 const QUERY_STOPWORDS = new Set([
   "a", "an", "is", "what", "why", "how", "do", "does", "missing",
   "как", "какой", "какая", "какое", "какие", "у", "что", "почему", "это", "где", "когда",
 ]);
 
-const QUERY_ALIASES = {
+const QUERY_ALIASES: Record<string, string[]> = {
   "автопамять": ["auto-memory", "memory", "память"],
   memory: ["memory", "память"],
   "память": ["memory", "память"],
@@ -26,9 +62,9 @@ const COLUMNS = [
   "title", "summary", "aliases", "anchors_json", "tags", "source_modified", "imported_at",
   "updated", "verified", "pinned", "review_required", "review_reasons", "content", "content_hash",
   "mtime_ns", "size", "archived", "usage_count", "last_used_at", "normalized_title",
-];
+] as const satisfies readonly (keyof IndexRow)[];
 
-function normalizeReadRow(row) {
+function normalizeReadRow(row: Record<string, SQLOutputValue> | undefined) {
   if (!row) return row;
   return Object.fromEntries(Object.entries(row).map(([key, value]) => {
     if (typeof value !== "bigint") return [key, value];
@@ -36,26 +72,27 @@ function normalizeReadRow(row) {
   }));
 }
 
-function prepareRead(connection, sql) {
+function prepareRead<Row extends object = Record<string, SQLOutputValue>>(connection: DatabaseSync, sql: string) {
   const statement = connection.prepare(sql);
   statement.setReadBigInts(true);
+  // Each SELECT describes its row shape after SQLite's bigint normalization.
   return {
-    get: (...params) => normalizeReadRow(statement.get(...params)),
-    all: (...params) => statement.all(...params).map(normalizeReadRow),
-    run: (...params) => statement.run(...params),
+    get: (...params: SQLInputValue[]) => normalizeReadRow(statement.get(...params)) as Row | undefined,
+    all: (...params: SQLInputValue[]) => statement.all(...params).map((row) => normalizeReadRow(row) as Row),
+    run: (...params: SQLInputValue[]) => statement.run(...params),
   };
 }
 
-export function queryTokens(query) {
+export function queryTokens(query: string) {
   return (String(query || "").toLowerCase().match(/[\p{L}\p{N}_]+/gu) || [])
     .filter((token) => !QUERY_STOPWORDS.has(token));
 }
 
-export function queryGroups(tokens) {
+export function queryGroups(tokens: string[]) {
   return tokens.map((token) => [...new Set(QUERY_ALIASES[token] || [token])].sort());
 }
 
-export function ftsExpression(groups, operator) {
+export function ftsExpression(groups: string[][], operator: "AND" | "OR") {
   return groups.map((variants) => {
     const quoted = variants.map((value) => `"${value.replaceAll('"', '""')}"`);
     return quoted.length > 1 ? `(${quoted.join(" OR ")})` : quoted[0];
@@ -63,7 +100,13 @@ export function ftsExpression(groups, operator) {
 }
 
 export class ScopeIndex {
-  constructor(dataRoot, scope, topicProvider, config = {}) {
+  dataRoot: string;
+  scope: Scope;
+  topicProvider: (scope: Scope, archived: boolean) => StoredTopic[];
+  config: Partial<MemoryConfig>;
+  path: string;
+
+  constructor(dataRoot: string, scope: Scope, topicProvider: ScopeIndex["topicProvider"], config: Partial<MemoryConfig> = {}) {
     this.dataRoot = path.resolve(dataRoot);
     this.scope = scope;
     this.topicProvider = topicProvider;
@@ -89,7 +132,7 @@ export class ScopeIndex {
     return connection;
   }
 
-  withConnection(callback) {
+  withConnection<Result>(callback: (connection: DatabaseSync) => Result): Result {
     return withFileLock(this.dataRoot, `index-${this.scope.id}`, () => {
       const connection = this.connect();
       let transaction = false;
@@ -122,18 +165,18 @@ export class ScopeIndex {
   state() {
     this.ensure();
     return this.withConnection((connection) =>
-      Object.fromEntries(prepareRead(connection, "SELECT key, value FROM index_state").all().map((row) => [row.key, row.value])));
+      Object.fromEntries(prepareRead<{ key: string; value: string }>(connection, "SELECT key, value FROM index_state").all().map((row) => [row.key, row.value])));
   }
 
-  setState(connection, key, value) {
+  setState(connection: DatabaseSync, key: string, value: string | number) {
     prepareRead(connection, `INSERT INTO index_state (key, value) VALUES (?, ?)
       ON CONFLICT(key) DO UPDATE SET value = excluded.value`).run(key, String(value));
   }
 
-  row(topic, archived) {
+  row(topic: StoredTopic, archived: boolean): WritableIndexRow {
     const meta = topic.meta;
     const file = path.resolve(topic.path);
-    let mtime = 0;
+    let mtime: number | bigint = 0;
     let size = Buffer.byteLength(topic.raw);
     try {
       const stat = fs.statSync(file, { bigint: true });
@@ -141,7 +184,7 @@ export class ScopeIndex {
       size = Number(stat.size);
     } catch {}
     const anchors = meta.anchors || {};
-    const anchorText = ["files", "symbols", "tasks", "urls"].flatMap((key) => anchors[key] || []).join(" ");
+    const anchorText = (["files", "symbols", "tasks", "urls"] as const).flatMap((key) => anchors[key] || []).join(" ");
     return {
       key: `${meta.id}:${archived ? 1 : 0}`,
       topic_id: meta.id,
@@ -175,7 +218,7 @@ export class ScopeIndex {
     };
   }
 
-  writeRow(connection, row) {
+  writeRow(connection: DatabaseSync, row: WritableIndexRow) {
     const columns = COLUMNS;
     prepareRead(connection, `INSERT OR REPLACE INTO topics (${columns.join(", ")})
       VALUES (${columns.map(() => "?").join(", ")})`).run(...columns.map((column) => row[column]));
@@ -186,11 +229,11 @@ export class ScopeIndex {
     );
   }
 
-  upsertTopic(topic, archived = false) {
+  upsertTopic(topic: StoredTopic, archived = false) {
     this.ensure();
     const row = this.row(topic, archived);
     withFileLock(this.dataRoot, `index-${this.scope.id}`, () => this.withConnection((connection) => {
-      const previous = prepareRead(connection, "SELECT usage_count, last_used_at FROM topics WHERE key = ?").get(row.key);
+      const previous = prepareRead<TopicUsage>(connection, "SELECT usage_count, last_used_at FROM topics WHERE key = ?").get(row.key);
       if (previous) {
         row.usage_count = previous.usage_count;
         row.last_used_at = previous.last_used_at;
@@ -199,7 +242,7 @@ export class ScopeIndex {
     }));
   }
 
-  deleteTopic(topicId, archived = false) {
+  deleteTopic(topicId: string, archived = false) {
     this.ensure();
     const key = `${topicId}:${archived ? 1 : 0}`;
     withFileLock(this.dataRoot, `index-${this.scope.id}`, () => this.withConnection((connection) => {
@@ -210,8 +253,8 @@ export class ScopeIndex {
 
   fullRebuild() {
     return withFileLock(this.dataRoot, `index-${this.scope.id}`, () => this.withConnection((connection) => {
-      const usage = Object.fromEntries(prepareRead(connection, "SELECT topic_id, usage_count, last_used_at FROM topics").all()
-        .map((row) => [row.topic_id, [row.usage_count, row.last_used_at]]));
+      const usage = Object.fromEntries(prepareRead<TopicUsage & { topic_id: string }>(connection, "SELECT topic_id, usage_count, last_used_at FROM topics").all()
+        .map((row) => [row.topic_id, [row.usage_count, row.last_used_at] as const]));
       prepareRead(connection, "DELETE FROM topics").run();
       prepareRead(connection, "DELETE FROM memory_fts").run();
       let count = 0;
@@ -252,7 +295,7 @@ export class ScopeIndex {
             changed += 1;
           }
         }
-        for (const stored of prepareRead(connection, "SELECT key, path, archived FROM topics").all()) {
+        for (const stored of prepareRead<Pick<IndexRow, "key" | "path" | "archived">>(connection, "SELECT key, path, archived FROM topics").all()) {
           if (!seen.has(`${stored.path}:${stored.archived}`)) {
             prepareRead(connection, "DELETE FROM topics WHERE key = ?").run(stored.key);
             prepareRead(connection, "DELETE FROM memory_fts WHERE key = ?").run(stored.key);
@@ -266,11 +309,11 @@ export class ScopeIndex {
     });
   }
 
-  findSameTitle(title, excludeId = null) {
+  findSameTitle(title: string, excludeId: string | null = null) {
     this.ensure();
     const normalized = normalizeTitle(title);
     return this.withConnection((connection) => {
-      const row = prepareRead(connection, "SELECT topic_id FROM topics WHERE normalized_title = ? AND archived = 0 AND topic_id != ? LIMIT 1")
+      const row = prepareRead<Pick<IndexRow, "topic_id">>(connection, "SELECT topic_id FROM topics WHERE normalized_title = ? AND archived = 0 AND topic_id != ? LIMIT 1")
         .get(normalized, excludeId || "");
       return row ? row.topic_id : null;
     });
@@ -278,31 +321,31 @@ export class ScopeIndex {
 
   active() {
     this.ensure();
-    return this.withConnection((connection) => prepareRead(connection, "SELECT * FROM topics WHERE archived = 0").all());
+    return this.withConnection((connection) => prepareRead<IndexRow>(connection, "SELECT * FROM topics WHERE archived = 0").all());
   }
 
-  queryRows(expression, includeArchived) {
+  queryRows(expression: string, includeArchived: boolean) {
     return this.withConnection((connection) => {
       let sql = `SELECT topics.*, bm25(memory_fts) AS lexical_score FROM memory_fts
         JOIN topics ON topics.key = memory_fts.key WHERE memory_fts MATCH ?`;
       if (!includeArchived) sql += " AND topics.archived = 0";
       sql += " LIMIT 200";
-      return prepareRead(connection, sql).all(expression);
+      return prepareRead<IndexRow & { lexical_score: number }>(connection, sql).all(expression);
     });
   }
 
-  exactIdRows(query, includeArchived) {
+  exactIdRows(query: string, includeArchived: boolean) {
     const id = String(query || "").trim();
     if (!/^[A-Za-z0-9][A-Za-z0-9_-]{0,100}$/.test(id)) return [];
     return this.withConnection((connection) => {
       let sql = "SELECT topics.*, 0 AS lexical_score FROM topics WHERE topic_id = ?";
       if (!includeArchived) sql += " AND archived = 0";
       sql += " LIMIT 200";
-      return prepareRead(connection, sql).all(id);
+      return prepareRead<IndexRow & { lexical_score: number }>(connection, sql).all(id);
     });
   }
 
-  rows(query, options = {}) {
+  rows(query: string, options: Pick<SearchOptions, "limit" | "includeArchived"> = {}) {
     const limit = options.limit ?? 5;
     const includeArchived = options.includeArchived ?? false;
     this.syncScope();
@@ -319,8 +362,8 @@ export class ScopeIndex {
       rows = this.queryRows(ftsExpression(groups, "OR"), includeArchived);
       fallback = true;
     }
-    const confidenceWeight = { owner: 4, verified: 2, discussed: 1, imported: -1, inferred: -2 };
-    const statusWeight = { active: 2, needs_review: -2, superseded: -10, archived: -5, historical: -3 };
+    const confidenceWeight: Record<string, number> = { owner: 4, verified: 2, discussed: 1, imported: -1, inferred: -2 };
+    const statusWeight: Record<string, number> = { active: 2, needs_review: -2, superseded: -10, archived: -5, historical: -3 };
     const ranked = rows.map((row) => {
       let score = -Number(row.lexical_score);
       if (row.topic_id === String(query).trim()) score += 25;
@@ -361,11 +404,11 @@ export class ScopeIndex {
         title: row.title,
         summary: row.summary,
         aliases: row.aliases.split(/\s+/).filter(Boolean),
-        anchors: JSON.parse(row.anchors_json || "{}"),
+        anchors: JSON.parse(row.anchors_json || "{}") as Anchors,
         source_modified: row.source_modified,
         updated: row.updated,
         review_required: Boolean(row.review_required),
-        review_reasons: JSON.parse(row.review_reasons || "[]"),
+        review_reasons: JSON.parse(row.review_reasons || "[]") as string[],
         usage_count: row.usage_count,
         last_used_at: row.last_used_at,
         snippet: body.slice(start, start + 360).trim(),
@@ -392,10 +435,10 @@ export class ScopeIndex {
   doctor() {
     const state = this.state();
     const counts = this.withConnection((connection) => ({
-      active: prepareRead(connection, "SELECT COUNT(*) AS value FROM topics WHERE archived = 0").get().value,
-      archived: prepareRead(connection, "SELECT COUNT(*) AS value FROM topics WHERE archived = 1").get().value,
-      review: prepareRead(connection, "SELECT COUNT(*) AS value FROM topics WHERE archived = 0 AND review_required = 1").get().value,
-      usage: prepareRead(connection, "SELECT COALESCE(SUM(usage_count), 0) AS value FROM topics").get().value,
+      active: prepareRead<{ value: number }>(connection, "SELECT COUNT(*) AS value FROM topics WHERE archived = 0").get()!.value,
+      archived: prepareRead<{ value: number }>(connection, "SELECT COUNT(*) AS value FROM topics WHERE archived = 1").get()!.value,
+      review: prepareRead<{ value: number }>(connection, "SELECT COUNT(*) AS value FROM topics WHERE archived = 0 AND review_required = 1").get()!.value,
+      usage: prepareRead<{ value: number }>(connection, "SELECT COALESCE(SUM(usage_count), 0) AS value FROM topics").get()!.value,
     }));
     return {
       last_full_rebuild_at: state.last_full_rebuild_at || null,
@@ -412,7 +455,7 @@ export class ScopeIndex {
 
   reviewCandidates() {
     this.ensure();
-    return this.withConnection((connection) => prepareRead(connection, `SELECT topic_id, title, summary, source_modified, path, review_reasons
+    return this.withConnection((connection) => prepareRead<ReviewCandidate>(connection, `SELECT topic_id, title, summary, source_modified, path, review_reasons
       FROM topics WHERE archived = 0 AND review_required = 1 ORDER BY source_modified DESC LIMIT 200`).all());
   }
 }

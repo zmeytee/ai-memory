@@ -10,8 +10,9 @@ import {
   observationPath,
   safeSessionId,
   withFileLock,
-} from "./memory_lib.mjs";
-import { isInside, realpath } from "./fs_lib.mjs";
+} from "./memory_lib.ts";
+import { isInside, realpath } from "./fs_lib.ts";
+import type { ApplyResult, MemoryConfig, Observation, ObservationPayload, ObservationState, SessionPayload } from "./types.ts";
 
 const SENSITIVE_NAMES = new Set([".env", "local.properties", "id_rsa", "id_ed25519", "credentials.json"]);
 
@@ -20,16 +21,18 @@ export function dataRoot() {
   return realpath(configured.startsWith("~/") ? path.join(os.homedir(), configured.slice(2)) : configured);
 }
 
-export function config(root) {
-  return { ...DEFAULT_CONFIG, ...loadJson(path.join(root, "config.json"), {}) };
+export function config(root: string): MemoryConfig {
+  return { ...DEFAULT_CONFIG, ...loadJson<Partial<MemoryConfig>>(path.join(root, "config.json"), {}) };
 }
 
-export function validPayload(payload) {
-  return Boolean(payload && typeof payload === "object" && payload.session_id && payload.cwd);
+export function validPayload(payload: unknown): payload is ObservationPayload {
+  if (!payload || typeof payload !== "object") return false;
+  const { session_id, cwd } = payload as Partial<SessionPayload>;
+  return typeof session_id === "string" && !!session_id && typeof cwd === "string" && !!cwd;
 }
 
-export function stateFor(root, sessionId) {
-  return loadJson(observationPath(root, sessionId), {
+export function stateFor(root: string, sessionId: string): ObservationState {
+  return loadJson<ObservationState>(observationPath(root, sessionId), {
     version: 1,
     session_id: sessionId,
     events: [],
@@ -40,22 +43,22 @@ export function stateFor(root, sessionId) {
   });
 }
 
-export function saveState(root, state) {
+export function saveState(root: string, state: ObservationState) {
   atomicWrite(observationPath(root, state.session_id), JSON.stringify(state, null, 2) + "\n");
 }
 
-function sensitivePath(file) {
+function sensitivePath(file: string) {
   const name = path.basename(file).toLowerCase();
   return SENSITIVE_NAMES.has(name) || [".key", ".pem", ".p12", ".keystore"].some((suffix) => name.endsWith(suffix));
 }
 
-export function recordObservation(payload) {
+export function recordObservation(payload: ObservationPayload) {
   const root = dataRoot();
   const sessionId = payload.session_id;
   const cwd = path.resolve(payload.cwd);
   const tool = payload.tool_name || "";
   const input = payload.tool_input || {};
-  let event = null;
+  let event: Observation | null = null;
   if (["Edit", "Write"].includes(tool)) {
     const rawPath = input.file_path || input.path;
     if (!rawPath || sensitivePath(rawPath)) return;
@@ -81,7 +84,7 @@ export function recordObservation(payload) {
   });
 }
 
-export function recordSubagentCompletion(payload) {
+export function recordSubagentCompletion(payload: SessionPayload) {
   const root = dataRoot();
   const sessionId = payload.session_id;
   withFileLock(root, `observation-${safeSessionId(sessionId)}`, () => {
@@ -95,7 +98,7 @@ export function recordSubagentCompletion(payload) {
   });
 }
 
-export function requestCompactionCheckpoint(payload) {
+export function requestCompactionCheckpoint(payload: SessionPayload) {
   const root = dataRoot();
   const sessionId = payload.session_id;
   withFileLock(root, `observation-${safeSessionId(sessionId)}`, () => {
@@ -113,7 +116,7 @@ export function requestCompactionCheckpoint(payload) {
   }
 }
 
-function decideCheckpoint(state, settings, forced = Boolean(state.force)) {
+function decideCheckpoint(state: ObservationState, settings: MemoryConfig, forced = Boolean(state.force)) {
   const events = state.events || [];
   const edits = events.filter((event) => event.kind === "edit").length;
   const research = events.filter((event) => event.kind === "research").length;
@@ -124,14 +127,14 @@ function decideCheckpoint(state, settings, forced = Boolean(state.force)) {
   return { edits, research, subagents, forced, state };
 }
 
-export function checkpointDecision(payload) {
+export function checkpointDecision(payload: SessionPayload) {
   const root = dataRoot();
   const settings = config(root);
   if (settings.auto_checkpoint === false) return null;
   return decideCheckpoint(stateFor(root, payload.session_id), settings);
 }
 
-export function claimCheckpointRequest(payload) {
+export function claimCheckpointRequest(payload: SessionPayload) {
   const root = dataRoot();
   const sessionId = payload.session_id;
   const settings = config(root);
@@ -159,7 +162,7 @@ export function claimCheckpointRequest(payload) {
   });
 }
 
-export function finishCheckpoint(payload, requestId, apply) {
+export function finishCheckpoint(payload: SessionPayload, requestId: string | undefined, apply?: () => ApplyResult) {
   if (requestId === undefined && !apply) throw new Error("request_id is required to acknowledge a checkpoint without a proposal");
   const root = dataRoot();
   const sessionId = payload.session_id;
@@ -188,7 +191,7 @@ export function finishCheckpoint(payload, requestId, apply) {
   });
 }
 
-export function markCheckpointRequested(payload) {
+export function markCheckpointRequested(payload: SessionPayload) {
   const root = dataRoot();
   const sessionId = payload.session_id;
   withFileLock(root, `observation-${safeSessionId(sessionId)}`, () => {
@@ -201,6 +204,6 @@ export function markCheckpointRequested(payload) {
   });
 }
 
-export function acknowledge(sessionId, cwd, reason = "checkpointed") {
+export function acknowledge(sessionId: string, cwd: string, reason = "checkpointed") {
   return new MemoryStore(dataRoot()).ack(sessionId, cwd, reason);
 }
