@@ -100,11 +100,11 @@ test("Pi package exposes only the Pi adapter without runtime dependencies", () =
   assert.equal(manifestPi.name, "ai-memory");
   assert.equal(manifestPi.version, manifest.version);
   assert.ok(manifestPi.keywords.includes("pi-package"));
-  assert.deepEqual(manifestPi.pi.extensions, ["./adapters/pi/extension.mjs"]);
+  assert.deepEqual(manifestPi.pi.extensions, ["./adapters/pi/extension.ts"]);
   assert.equal(manifestPi.pi.changelogPath, "");
   assert.equal(manifestPi.engines.node, ">=24");
   assert.deepEqual(manifestPi.dependencies || {}, {});
-  assert.ok(fs.existsSync(path.join(PLUGIN_ROOT, "adapters", "pi", "extension.mjs")));
+  assert.ok(fs.existsSync(path.join(PLUGIN_ROOT, "adapters", "pi", "extension.ts")));
 });
 
 test("checkpoint proposal format belongs to shared core", () => {

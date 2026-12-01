@@ -1,6 +1,6 @@
 {
   "name": "ai-memory",
-  "version": "0.6.1",
+  "version": "0.6.2",
   "description": "Shared structured auto-memory with Kimi Code and Pi adapters",
   "type": "module",
   "keywords": ["pi-package", "memory", "kimi", "pi", "persistent-memory"],
@@ -8,10 +8,16 @@
     "node": ">=24"
   },
   "scripts": {
-    "test": "node --test tests/memory/*.test.mjs tests/pi/*.test.mjs"
+    "test": "node --test tests/memory/*.test.mjs tests/pi/*.test.mjs",
+    "typecheck": "tsc --noEmit"
+  },
+  "devDependencies": {
+    "@earendil-works/pi-coding-agent": "1.7.0",
+    "@types/node": "24.19.4",
+    "typescript": "5.9.3"
   },
   "pi": {
-    "extensions": ["./adapters/pi/extension.mjs"],
+    "extensions": ["./adapters/pi/extension.ts"],
     "changelogPath": ""
   },
   "author": "zmeytee",

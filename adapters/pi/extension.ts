@@ -1,3 +1,11 @@
+import type {
+  BeforeAgentStartEvent,
+  ContextWithSystemEvent,
+  ExtensionAPI,
+  ExtensionContext,
+  ToolExecutionEndEvent,
+  ToolExecutionStartEvent,
+} from "@earendil-works/pi-coding-agent";
 import { MemoryStore } from "../../shared/memory_lib.mjs";
 import {
   claimCheckpointRequest,
@@ -7,6 +15,8 @@ import {
   requestCompactionCheckpoint,
 } from "../../shared/observations.mjs";
 import { detectRuntime } from "../../shared/runtime_lib.mjs";
+import type { CheckpointInput, CheckpointRequest, SessionPayload } from "../../shared/types.ts";
+type CheckpointRun = { request?: CheckpointRequest | null; acknowledged?: boolean };
 
 const MEMORY_INSTRUCTIONS = `# Memory for Pi
 
@@ -28,7 +38,7 @@ const SEARCH_SCHEMA = {
     limit: { type: "integer", minimum: 1, maximum: 10, default: 5 },
     includeArchived: { type: "boolean", default: false },
   },
-};
+} as const;
 
 const READ_SCHEMA = {
   type: "object",
@@ -39,7 +49,7 @@ const READ_SCHEMA = {
     scope: { type: "string", enum: ["auto", "global", "project"], default: "auto" },
     includeArchived: { type: "boolean", default: false },
   },
-};
+} as const;
 
 const CHECKPOINT_SCHEMA = {
   type: "object",
@@ -62,29 +72,29 @@ const CHECKPOINT_SCHEMA = {
       },
     },
   },
-};
+} as const;
 
-function textResult(details) {
-  return { content: [{ type: "text", text: JSON.stringify(details, null, 2) }], details };
+function textResult<Details>(details: Details) {
+  return { content: [{ type: "text" as const, text: JSON.stringify(details, null, 2) }], details };
 }
 
-function errorResult(error) {
+function errorResult(error: unknown) {
   const message = error instanceof Error ? error.message : String(error);
   return { ...textResult({ status: "error", message }), isError: true };
 }
 
-function sessionPayload(ctx) {
+function sessionPayload(ctx: ExtensionContext): SessionPayload {
   return {
     session_id: ctx.sessionManager.getSessionId(),
     cwd: ctx.cwd,
   };
 }
 
-export default function memoryPi(pi) {
-  let runtime;
-  let memorySection;
-  let checkpointRun;
-  const pendingCalls = new Map();
+export default function memoryPi(pi: ExtensionAPI) {
+  let runtime: ReturnType<typeof detectRuntime> | undefined;
+  let memorySection: string | undefined;
+  let checkpointRun: CheckpointRun | undefined;
+  const pendingCalls = new Map<string, { toolName: "edit" | "write"; file: string }>();
 
   function store() {
     runtime ||= detectRuntime();
@@ -94,7 +104,7 @@ export default function memoryPi(pi) {
     return new MemoryStore(dataRoot());
   }
 
-  function checkpointResult(payload, requestId, apply) {
+  function checkpointResult(payload: SessionPayload, requestId: string | undefined, apply?: () => ReturnType<MemoryStore["apply"]>) {
     const result = finishCheckpoint(payload, requestId, apply);
     if (requestId !== undefined && checkpointRun?.request?.request_id === requestId) {
       checkpointRun.acknowledged = true;
@@ -102,12 +112,12 @@ export default function memoryPi(pi) {
     return textResult({ status: "ok", ...result });
   }
 
-  function notify(ctx, message, level = "info") {
+  function notify(ctx: ExtensionContext, message: string, level: "info" | "warning" = "info") {
     ctx.ui?.notify?.(message, level);
   }
 
-  function guarded(handler) {
-    return async (event, ctx) => {
+  function guarded<Event, Result = undefined>(handler: (event: Event, ctx: ExtensionContext) => Result | void | Promise<Result | void>): (event: Event, ctx: ExtensionContext) => Promise<Result | void> {
+    return async (event: Event, ctx: ExtensionContext) => {
       try {
         return await handler(event, ctx);
       } catch (error) {
@@ -162,8 +172,10 @@ export default function memoryPi(pi) {
     label: "Memory Checkpoint",
     description: "Save durable knowledge with proposal or acknowledge an automatic checkpoint with outcome=no_durable_knowledge and no proposal. Include request_id for either automatic outcome. Upserts need id, title, summary, content, type and sources; updates require expected_revision. No transcripts or secrets.",
     parameters: CHECKPOINT_SCHEMA,
-    async execute(_toolCallId, params, _signal, _onUpdate, ctx) {
+    async execute(_toolCallId, input, _signal, _onUpdate, ctx) {
       try {
+        // The host validates the envelope; the store validates proposal operations.
+        const params = input as CheckpointInput;
         const payload = sessionPayload(ctx);
         const requestId = params.request_id;
         if (params.outcome !== undefined) {
@@ -222,7 +234,7 @@ export default function memoryPi(pi) {
     }
   }));
 
-  pi.on("before_agent_start", guarded(async (event, ctx) => {
+  pi.on("before_agent_start", guarded(async (event: BeforeAgentStartEvent, ctx) => {
     checkpointRun = {};
     if (memorySection === undefined) {
       const context = store().context(ctx.cwd, {
@@ -235,15 +247,18 @@ export default function memoryPi(pi) {
     event.systemPromptOptions.sections["memory-pi"] = memorySection;
   }));
 
-  pi.on("tool_execution_start", guarded(async (event, _ctx) => {
-    if (!["edit", "write"].includes(event.toolName)) return;
+  pi.on("tool_execution_start", guarded(async (event: ToolExecutionStartEvent) => {
+    if (event.toolName !== "edit" && event.toolName !== "write") return;
     const file = event.args?.path || event.args?.file_path;
     if (typeof file !== "string" || !file) return;
-    if (pendingCalls.size >= 200) pendingCalls.delete(pendingCalls.keys().next().value);
+    if (pendingCalls.size >= 200) {
+      const oldest = pendingCalls.keys().next().value;
+      if (oldest !== undefined) pendingCalls.delete(oldest);
+    }
     pendingCalls.set(event.toolCallId, { toolName: event.toolName, file });
   }));
 
-  pi.on("tool_execution_end", guarded(async (event, ctx) => {
+  pi.on("tool_execution_end", guarded(async (event: ToolExecutionEndEvent, ctx) => {
     const pending = pendingCalls.get(event.toolCallId);
     pendingCalls.delete(event.toolCallId);
     if (!pending || pending.toolName !== event.toolName || event.isError) return;
@@ -258,7 +273,7 @@ export default function memoryPi(pi) {
     requestCompactionCheckpoint(sessionPayload(ctx));
   }));
 
-  pi.on("context_with_system", guarded(async (event, ctx) => {
+  pi.on("context_with_system", guarded(async (event: ContextWithSystemEvent, ctx) => {
     const run = checkpointRun;
     if (!run || run.acknowledged || ctx.signal?.aborted || !pi.getActiveTools().includes("memory_checkpoint")) return;
     run.request ??= claimCheckpointRequest(sessionPayload(ctx));
@@ -267,7 +282,7 @@ export default function memoryPi(pi) {
     // Add a hint only to an already scheduled model request, never to the persisted session or after the final reply.
     return {
       messages: [...event.messages, {
-        role: "custom",
+        role: "custom" as const,
         customType: "memory-checkpoint",
         display: false,
         timestamp: Date.now(),

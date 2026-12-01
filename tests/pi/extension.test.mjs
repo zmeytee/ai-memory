@@ -10,7 +10,7 @@ import {
 } from "../../shared/observations.mjs";
 import { fixture, filesUnder, makeItem, makeProposal, writeJson } from "../memory/helpers.mjs";
 
-const extensionPath = new URL("../../adapters/pi/extension.mjs", import.meta.url);
+const extensionPath = new URL("../../adapters/pi/extension.ts", import.meta.url);
 
 async function setup(t) {
   const f = fixture(t);

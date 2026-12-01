@@ -567,6 +567,7 @@ export class MemoryStore {
     return { ...match, path: file, meta: topic.meta, content: topic.body };
   }
 
+  /** @param {string | null} [cwd] */
   doctor(cwd = null) {
     const indexes = {};
     const review = [];

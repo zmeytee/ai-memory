@@ -5,7 +5,7 @@
 | Хост | Как подключается | Адаптер |
 |---|---|---|
 | Kimi Code CLI/Desktop | `kimi.plugin.json`, ID `memory-kimi` | `adapters/kimi/` |
-| Pi | `package.json`, Pi package `ai-memory` | `adapters/pi/extension.mjs` (`memory-pi`) |
+| Pi | `package.json`, Pi package `ai-memory` | `adapters/pi/extension.ts` (`memory-pi`) |
 
 Kimi загружает только свои Skills, commands, hooks и system prompt. Pi загружает только явно указанный extension. Отдельные репозитории для каждого хоста и GitHub Releases не нужны. В Claude Code используется его собственная память; этот пакет не добавляет туда plugin manifest.
 
@@ -85,7 +85,7 @@ pi update --extensions
 /memory:doctor
 ```
 
-Обновление одного пакета: `pi update git:github.com/zmeytee/ai-memory`. Canonical `git:` source также обеспечивает явное имя `zmeytee/ai-memory:adapters/pi/extension.mjs` в списке Extensions; `https://` Pi может отображать просто как `extension.mjs`. Локальная проверка без изменения личных настроек: `pi --agent-dir /tmp/ai-memory-agent install /абсолютный/путь/к/ai-memory`.
+Обновление одного пакета: `pi update git:github.com/zmeytee/ai-memory`. Canonical `git:` source также обеспечивает явное имя `zmeytee/ai-memory:adapters/pi/extension.ts` в списке Extensions; `https://` Pi может отображать просто как `extension.ts`. Локальная проверка без изменения личных настроек: `pi --agent-dir /tmp/ai-memory-agent install /абсолютный/путь/к/ai-memory`.
 
 ### Pi tools
 
@@ -180,4 +180,4 @@ tests/pi/               # Pi tools и lifecycle tests
 npm test
 ```
 
-Тесты используют Node.js и временные каталоги; реальная память пользователя не читается. Для разработки дополнительно проверяются локальная package-установка Pi и реальный вызов tools с временными `AI_HARNESS_HOME` и session storage.
+Тесты используют Node.js и временные каталоги; реальная память пользователя не читается. Для строгой проверки TypeScript на машине разработки: `npm ci --ignore-scripts`, затем `npm run typecheck`. Эти зависимости не нужны для установки плагина. Для разработки дополнительно проверяются локальная package-установка Pi и реальный вызов tools с временными `AI_HARNESS_HOME` и session storage.
