@@ -8,7 +8,7 @@ import {
   recordObservation,
   stateFor,
 } from "../../shared/observations.mjs";
-import { fixture, filesUnder, makeItem, makeProposal } from "../memory/helpers.mjs";
+import { fixture, filesUnder, makeItem, makeProposal, writeJson } from "../memory/helpers.mjs";
 
 const extensionPath = new URL("../../adapters/pi/extension.mjs", import.meta.url);
 
@@ -25,7 +25,11 @@ async function setup(t) {
   const tools = new Map();
   const commands = new Map();
   const notifications = [];
+  const inactiveTools = new Set();
   const pi = {
+    getActiveTools() {
+      return [...tools.keys()].filter((name) => !inactiveTools.has(name));
+    },
     on(name, handler) {
       handlers.set(name, handler);
     },
@@ -43,7 +47,7 @@ async function setup(t) {
     ui: { notify: (message, level) => notifications.push({ message, level }) },
   };
   const execute = (name, params) => tools.get(name).execute("call-test", params, undefined, undefined, ctx);
-  return { ...f, handlers, tools, commands, notifications, ctx, execute };
+  return { ...f, handlers, tools, commands, notifications, inactiveTools, ctx, execute };
 }
 
 function seed(f, id = "shared-topic") {
@@ -67,27 +71,53 @@ test("Pi registers memory tools, lifecycle events and setup commands", async (t)
   for (const tool of tools.values()) assert.equal(tool.parameters.type, "object");
   assert.deepEqual(
     new Set(handlers.keys()),
-    new Set(["session_start", "before_agent_start", "tool_execution_start", "tool_execution_end", "session_before_compact", "agent_before_settle", "session_shutdown"]),
+    new Set(["session_start", "before_agent_start", "context_with_system", "tool_execution_start", "tool_execution_end", "session_before_compact", "agent_settled", "session_shutdown"]),
   );
   assert.deepEqual(new Set(commands.keys()), new Set(["memory:setup", "memory:doctor"]));
 });
 
-test("Pi adds bounded memory context once without replacing the system prompt", async (t) => {
+test("Pi reuses one bounded memory snapshot across fresh prompts without replacing the system prompt", async (t) => {
   const f = await setup(t);
-  seed(f);
-  const current = promptEvent();
-  const result = await f.handlers.get("before_agent_start")(current, f.ctx);
-  assert.equal(result, undefined);
-  assert.equal(current.systemPrompt, "original system prompt");
-  assert.equal(current.systemPromptOptions.sections.existing, "keep me");
-  const section = current.systemPromptOptions.sections["memory-pi"];
+  const store = seed(f);
+  const start = f.handlers.get("before_agent_start");
+  const first = promptEvent();
+  assert.equal(await start(first, f.ctx), undefined);
+  const section = first.systemPromptOptions.sections["memory-pi"];
   assert.match(section, /Shared memory topic/);
+  assert.match(section, /TASK MEMORY: shared memory/);
   assert.match(section, /memory_search/);
   assert.match(section, /memory_checkpoint/);
   assert.match(section, /не после каждого сообщения/);
   assert.ok(section.length <= 24000);
-  await f.handlers.get("before_agent_start")(current, f.ctx);
-  assert.equal(current.systemPromptOptions.sections["memory-pi"], section);
+
+  store.apply(makeProposal(f.project, makeItem("later-topic", "Topic added between prompts")));
+  const second = promptEvent("A different task");
+  assert.equal(await start(second, f.ctx), undefined);
+  assert.equal(second.systemPromptOptions.sections["memory-pi"], section);
+  for (const event of [first, second]) {
+    assert.equal(event.systemPrompt, "original system prompt");
+    assert.equal(event.systemPromptOptions.sections.existing, "keep me");
+  }
+});
+
+test("Pi rebuilds the memory section when a session starts for another project", async (t) => {
+  const f = await setup(t);
+  const store = seed(f);
+  const other = path.join(f.root, "other-project");
+  fs.mkdirSync(other);
+  store.apply(makeProposal(other, makeItem("other-topic", "Other project memory topic")));
+  const start = f.handlers.get("before_agent_start");
+  const first = promptEvent();
+  await start(first, f.ctx);
+  assert.match(first.systemPromptOptions.sections["memory-pi"], /Shared memory topic/);
+
+  const otherContext = { ...f.ctx, cwd: other, sessionManager: { getSessionId: () => "pi-other" } };
+  await f.handlers.get("session_start")({ reason: "resume" }, otherContext);
+  const second = promptEvent("Other project memory");
+  await start(second, otherContext);
+  const section = second.systemPromptOptions.sections["memory-pi"];
+  assert.match(section, /Other project memory topic/);
+  assert.doesNotMatch(section, /Shared memory topic/);
 });
 
 test("Pi child sessions retain direct memory access", async (t) => {
@@ -178,23 +208,160 @@ test("Pi compaction requests checkpoint using metadata only", async (t) => {
   assert.deepEqual(filesUnder(f.dataRoot).filter((file) => file.endsWith("wire.jsonl")), []);
 });
 
-test("Pi auto-checkpoint continues once and respects the cooldown", async (t) => {
+function observeEdit(f, file) {
+  recordObservation({ session_id: "pi-test", cwd: f.project, tool_name: "Edit", tool_input: { path: path.join(f.project, file) } });
+}
+
+const beginRun = (f) => f.handlers.get("before_agent_start")(promptEvent(), f.ctx);
+const providerContext = () => ({ messages: [{ role: "system", content: "keep me", timestamp: 0 }, { role: "user", content: "User task", timestamp: 0 }] });
+const forModel = (f, event = providerContext()) => f.handlers.get("context_with_system")?.(event, f.ctx);
+const topicFiles = (f) => filesUnder(path.join(f.dataRoot, "memory")).filter((file) => path.basename(path.dirname(file)) === "topics");
+
+async function autoRequestId(f) {
+  await beginRun(f);
+  const message = (await forModel(f))?.messages.at(-1);
+  const id = message?.details?.request_id;
+  assert.equal(typeof id, "string", "The checkpoint request is correlated with its acknowledgement");
+  assert.ok(message.content.includes(id));
+  assert.match(message.content, /no_durable_knowledge/);
+  return id;
+}
+
+test("Pi does not append a checkpoint message or request another model call after the final reply", async (t) => {
   const f = await setup(t);
-  recordObservation({ session_id: "pi-test", cwd: f.project, tool_name: "Edit", tool_input: { file_path: path.join(f.project, "Feature.kt") } });
-  const settle = f.handlers.get("agent_before_settle");
-  const existing = { type: "custom", customType: "existing" };
-  const first = await settle({ entries: [existing] }, f.ctx);
-  assert.equal(first.continue, true);
-  assert.equal(first.entries[0], existing);
-  assert.equal(first.entries[1].type, "custom_message");
-  assert.equal(first.entries[1].display, false);
-  assert.match(first.entries[1].content, /memory_checkpoint/);
-  assert.equal(await settle({ entries: [] }, f.ctx), undefined);
+  await beginRun(f);
+  observeEdit(f, "Feature.kt");
+  const afterFinal = await f.handlers.get("agent_before_settle")?.({ entries: [], outcome: "completed" }, f.ctx);
+  assert.equal(afterFinal, undefined);
+  assert.equal(stateFor(f.dataRoot, "pi-test").checkpoint_request, undefined);
+  assert.equal(stateFor(f.dataRoot, "pi-test").pending, true);
+  assert.ok(await autoRequestId(f), "pending work is offered on the next real run");
 });
 
-test("Pi does not continue when no durable work was observed", async (t) => {
+test("Pi sends one transient checkpoint in normal provider requests and stops offering it after acknowledgement", async (t) => {
   const f = await setup(t);
-  assert.equal(await f.handlers.get("agent_before_settle")({ entries: [] }, f.ctx), undefined);
+  await beginRun(f);
+  assert.equal(await forModel(f), undefined);
+  observeEdit(f, "Feature.kt");
+  const event = providerContext();
+  const first = await forModel(f, event);
+  assert.equal(event.messages.length, 2, "the transcript is not mutated");
+  assert.deepEqual(first?.messages.slice(0, 2), event.messages);
+  assert.equal(first.messages.length, 3);
+  const note = first.messages.at(-1);
+  assert.equal(note.role, "custom");
+  assert.equal(note.display, false);
+  assert.match(note.content, /memory_checkpoint/);
+  assert.match(note.content, /итог/);
+  assert.equal((await forModel(f)).messages.at(-1).details.request_id, note.details.request_id);
+  const ack = await f.execute("memory_checkpoint", { request_id: note.details.request_id, outcome: "no_durable_knowledge" });
+  assert.equal(ack.details.status, "ok");
+  observeEdit(f, "AfterAck.kt");
+  assert.equal(await forModel(f), undefined, "one automatic batch per run even when new events arrive");
+  await f.handlers.get("agent_settled")({}, f.ctx);
+  assert.equal(await forModel(f), undefined);
+  assert.notEqual(await autoRequestId(f), note.details.request_id);
+});
+
+test("Pi leaves checkpoint work pending if the checkpoint tool is not active", async (t) => {
+  const f = await setup(t);
+  f.inactiveTools.add("memory_checkpoint");
+  observeEdit(f, "Feature.kt");
+  await beginRun(f);
+  assert.equal(await forModel(f), undefined);
+  assert.equal(stateFor(f.dataRoot, "pi-test").checkpoint_request, undefined);
+  assert.equal(stateFor(f.dataRoot, "pi-test").pending, true);
+  f.inactiveTools.clear();
+  assert.ok(await autoRequestId(f));
+});
+
+test("Pi acknowledges no durable knowledge without writing a topic or repeating after cooldown", async (t) => {
+  const f = await setup(t);
+  let now = Date.now();
+  t.mock.method(Date, "now", () => now);
+  observeEdit(f, "First.kt");
+  const id = await autoRequestId(f);
+  const ack = await f.execute("memory_checkpoint", { request_id: id, outcome: "no_durable_knowledge" });
+  assert.equal(ack.details.status, "ok", ack.content[0].text);
+  assert.equal(ack.details.outcome, "no_durable_knowledge");
+  assert.deepEqual(topicFiles(f), []);
+  const state = stateFor(f.dataRoot, "pi-test");
+  assert.deepEqual(state.events, []);
+  assert.equal(state.pending, false);
+  assert.equal(state.last_ack_reason, "no_durable_knowledge");
+  now += 901_000;
+  await beginRun(f);
+  assert.equal(await forModel(f), undefined);
+});
+
+for (const outcome of ["no_durable_knowledge", "checkpointed"]) {
+  test(`Pi ${outcome} only acknowledges the requested edits, including with bounded observations`, async (t) => {
+    const f = await setup(t);
+    const now = Date.now();
+    t.mock.method(Date, "now", () => now); // All edits have the same timestamp.
+    writeJson(path.join(f.dataRoot, "config.json"), { max_observation_events: 2 });
+    observeEdit(f, "Old1.kt");
+    observeEdit(f, "Old2.kt");
+    const id = await autoRequestId(f);
+    observeEdit(f, "New.kt"); // Old1 dropped; Old2 must be removed but New kept.
+    const proposal = makeProposal(f.project, makeItem("new-knowledge", "New durable knowledge"));
+    const params = outcome === "checkpointed" ? { proposal } : { outcome };
+    const result = await f.execute("memory_checkpoint", { ...params, request_id: id });
+    assert.equal(result.details.status, "ok", result.content[0].text);
+    assert.equal(result.details.outcome, outcome);
+    if (outcome === "checkpointed") assert.deepEqual(result.details.written, ["new-knowledge"]);
+    const state = stateFor(f.dataRoot, "pi-test");
+    assert.deepEqual(state.events.map((event) => event.file), ["New.kt"]);
+    assert.equal(state.pending, true);
+
+    const nextId = await autoRequestId(f);
+    assert.notEqual(nextId, id);
+    const before = stateFor(f.dataRoot, "pi-test");
+    const stale = await f.execute("memory_checkpoint", { outcome: "no_durable_knowledge", request_id: id });
+    assert.equal(stale.isError, true);
+    assert.deepEqual(stateFor(f.dataRoot, "pi-test"), before);
+  });
+}
+
+test("Pi does not settle an automatic request on invalid acknowledgement or invalid proposal", async (t) => {
+  const f = await setup(t);
+  observeEdit(f, "First.kt");
+  const id = await autoRequestId(f);
+  const before = stateFor(f.dataRoot, "pi-test");
+  const proposal = makeProposal(f.project, makeItem("valid-note", "Valid note"));
+  for (const params of [
+    { outcome: "no_durable_knowledge" },
+    { request_id: "unknown", outcome: "no_durable_knowledge" },
+    { request_id: id, outcome: "no_durable_knowledge", proposal },
+    { request_id: id, proposal: { items: [] } },
+    { request_id: "unknown", proposal },
+  ]) {
+    assert.equal((await f.execute("memory_checkpoint", params)).isError, true, JSON.stringify(params));
+    assert.deepEqual(stateFor(f.dataRoot, "pi-test"), before);
+    assert.deepEqual(topicFiles(f), []);
+  }
+  const manual = await f.execute("memory_checkpoint", { proposal });
+  assert.deepEqual(manual.details.written, ["valid-note"]);
+  assert.deepEqual(stateFor(f.dataRoot, "pi-test"), before, "a manual write cannot acknowledge a pending automatic request");
+});
+
+test("Pi can retry an unacknowledged compaction request and preserves a newer compaction signal", async (t) => {
+  const f = await setup(t);
+  let now = Date.now();
+  t.mock.method(Date, "now", () => now);
+  const compact = () => f.handlers.get("session_before_compact")({}, f.ctx);
+  await compact();
+  const first = await autoRequestId(f);
+  await beginRun(f);
+  assert.equal(await forModel(f), undefined);
+  now += 901_000;
+  const retry = await autoRequestId(f);
+  assert.notEqual(retry, first);
+  await compact();
+  const ack = await f.execute("memory_checkpoint", { request_id: retry, outcome: "no_durable_knowledge" });
+  assert.equal(ack.details.status, "ok", ack.content[0].text);
+  assert.equal(stateFor(f.dataRoot, "pi-test").force, true);
+  assert.notEqual(await autoRequestId(f), retry);
 });
 
 test("Pi setup and doctor commands report runtime and shared memory health", async (t) => {

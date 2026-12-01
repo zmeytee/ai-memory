@@ -163,9 +163,8 @@ export class MemoryStore {
     const common = spawnSync("git", ["-C", current, "rev-parse", "--git-common-dir"], { encoding: "utf8", timeout: 5000 });
     if (top.status === 0 && common.status === 0) {
       root = realpath(top.stdout.trim());
-      let commonPath = common.stdout.trim();
-      if (!path.isAbsolute(commonPath)) commonPath = path.join(root, commonPath);
-      commonPath = realpath(commonPath);
+      // --git-common-dir can be relative to the directory passed to git -C.
+      const commonPath = realpath(path.resolve(current, common.stdout.trim()));
       key = commonPath;
       name = path.basename(commonPath) === ".git" ? path.basename(path.dirname(commonPath)) : path.basename(root);
     }
@@ -717,6 +716,7 @@ export class MemoryStore {
         last_ack_at: Date.now() / 1000,
         last_ack_reason: reason,
       });
+      delete current.checkpoint_request;
       atomicWrite(file, jsonStringify(current) + "\n");
       return { status: "ok", session_id: sessionId };
     });

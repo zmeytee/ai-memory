@@ -126,6 +126,37 @@ test("search keeps global and project scopes", (t) => {
   assert.deepEqual(new Set(f.store.search("shared-term", { cwd: f.project, scope: "auto" }).map((row) => row.id)), new Set(["project-fact", "global-preference"]));
 });
 
+test("Git subdirectories share their own project memory and the global memory, not other projects", (t) => {
+  if (run("git", ["--version"]).status !== 0) return t.skip("git unavailable");
+  const f = setup(t);
+  const other = path.join(f.root, "other-project");
+  const nested = path.join(f.project, "src");
+  const otherNested = path.join(other, "src");
+  for (const cwd of [nested, otherNested]) {
+    fs.mkdirSync(cwd, { recursive: true });
+    const init = run("git", ["-C", path.dirname(cwd), "init", "-q"]);
+    assert.equal(init.status, 0, init.stderr);
+  }
+  f.store.apply(makeProposal(nested, makeItem("repo-note", "Repository note", { summary: "scope canary project" })));
+  f.store.apply(makeProposal(f.project, makeItem("global-note", "Shared note", { summary: "scope canary global", type: "preference" }), { scope: "global" }));
+  const ids = (cwd, scope) => f.store.search("scope canary", { cwd, scope }).map((row) => row.id).sort();
+  assert.deepEqual({
+    projectFromRoot: ids(f.project, "project"),
+    projectFromSubdir: ids(nested, "project"),
+    otherProject: ids(otherNested, "project"),
+    autoFromSubdir: ids(nested, "auto"),
+    autoFromOtherSubdir: ids(otherNested, "auto"),
+    globalFromSubdir: ids(nested, "global"),
+  }, {
+    projectFromRoot: ["repo-note"],
+    projectFromSubdir: ["repo-note"],
+    otherProject: [],
+    autoFromSubdir: ["global-note", "repo-note"],
+    autoFromOtherSubdir: ["global-note"],
+    globalFromSubdir: ["global-note"],
+  });
+});
+
 test("audit reports duplicates, oversize and broken links", (t) => {
   const f = setup(t);
   writeJson(path.join(f.dataRoot, "config.json"), { max_topic_chars: 40 });
@@ -184,8 +215,13 @@ test("worktrees share one project memory", (t) => {
   run("git", ["-C", main, "commit", "-m", "init"]);
   const added = run("git", ["-C", main, "worktree", "add", "--detach", worktree]);
   assert.equal(added.status, 0, added.stderr);
-  f.store.context(main);
-  f.store.context(worktree);
+  for (const root of [main, worktree]) {
+    const nested = path.join(root, "src", "nested");
+    fs.mkdirSync(nested, { recursive: true });
+    assert.equal(f.store.projectIdentity(nested).id, f.store.projectIdentity(main).id, nested);
+    f.store.context(root);
+    f.store.context(nested);
+  }
   const registry = JSON.parse(fs.readFileSync(path.join(f.dataRoot, "memory", "projects", "registry.json"), "utf8"));
   assert.equal(registry.projects.length, 1);
 });

@@ -1,8 +1,8 @@
 import { MemoryStore } from "../../shared/memory_lib.mjs";
 import {
-  checkpointDecision,
+  claimCheckpointRequest,
   dataRoot,
-  markCheckpointRequested,
+  finishCheckpoint,
   recordObservation,
   requestCompactionCheckpoint,
 } from "../../shared/observations.mjs";
@@ -14,6 +14,8 @@ const MEMORY_INSTRUCTIONS = `# Memory for Pi
 Перед работой, зависящей от прежних решений, причин реализации или исследований, сам вызывай memory_search по файлу, символу, компоненту или задаче. Это доступно и в дочерних Pi-сессиях. Для точного «когда и кем» используй git log и git blame.
 Открывай 1–3 результата через memory_read по точному id; не запрашивай произвольные пути и не загружаем весь архив.
 Сохраняй через memory_checkpoint только долговременные решения, проверенные выводы, соглашения и источники. Делай checkpoint на границе этапа или по отложенному запросу, не после каждого сообщения. Не копируй диалог, транскрипт, секреты или содержимое файлов.
+Автозапрос памяти — служебный шаг до итога текущей задачи. После него ответь на задачу пользователя в запрошенном формате, не заменяя итог сообщением о памяти.
+Для checkpoint выбирай global только для общих знаний и предпочтений, не привязанных к проекту; решения и факты текущего проекта сохраняй в project.
 Для обновления существующей темы сначала найди и прочитай её, затем передай текущий expected_revision. При противоречии используй conflict, для замены решения — supersedes, для устаревшего — archive.`;
 
 const SEARCH_SCHEMA = {
@@ -42,8 +44,9 @@ const READ_SCHEMA = {
 const CHECKPOINT_SCHEMA = {
   type: "object",
   additionalProperties: false,
-  required: ["proposal"],
   properties: {
+    request_id: { type: "string", minLength: 1, description: "Exact request_id from the automatic checkpoint message. Omit for a manual save." },
+    outcome: { type: "string", enum: ["no_durable_knowledge"], description: "Complete an automatic checkpoint without saving a topic; pass request_id and omit proposal." },
     proposal: {
       type: "object",
       required: ["items"],
@@ -79,7 +82,8 @@ function sessionPayload(ctx) {
 
 export default function memoryPi(pi) {
   let runtime;
-  let bootstrapped = false;
+  let memorySection;
+  let checkpointRun;
   const pendingCalls = new Map();
 
   function store() {
@@ -88,6 +92,14 @@ export default function memoryPi(pi) {
       throw new Error(`memory-pi runtime is unavailable: ${runtime.issues.join("; ")}. Run /memory:setup. ${runtime.install_hints.join(" ")}`);
     }
     return new MemoryStore(dataRoot());
+  }
+
+  function checkpointResult(payload, requestId, apply) {
+    const result = finishCheckpoint(payload, requestId, apply);
+    if (requestId !== undefined && checkpointRun?.request?.request_id === requestId) {
+      checkpointRun.acknowledged = true;
+    }
+    return textResult({ status: "ok", ...result });
   }
 
   function notify(ctx, message, level = "info") {
@@ -148,16 +160,26 @@ export default function memoryPi(pi) {
   pi.registerTool({
     name: "memory_checkpoint",
     label: "Memory Checkpoint",
-    description: "Atomically save durable knowledge. Each upsert needs id, title, summary, content, type, sources and concise metadata; updates require expected_revision. No transcripts or secrets.",
+    description: "Save durable knowledge with proposal or acknowledge an automatic checkpoint with outcome=no_durable_knowledge and no proposal. Include request_id for either automatic outcome. Upserts need id, title, summary, content, type and sources; updates require expected_revision. No transcripts or secrets.",
     parameters: CHECKPOINT_SCHEMA,
     async execute(_toolCallId, params, _signal, _onUpdate, ctx) {
       try {
+        const payload = sessionPayload(ctx);
+        const requestId = params.request_id;
+        if (params.outcome !== undefined) {
+          if (params.outcome !== "no_durable_knowledge" || !requestId || params.proposal !== undefined) {
+            throw new Error("no_durable_knowledge requires request_id and no proposal");
+          }
+          return checkpointResult(payload, requestId);
+        }
+        if (!params.proposal) throw new Error("proposal is required when saving durable knowledge");
         const proposal = structuredClone(params.proposal);
         proposal.scope ||= "project";
         proposal.reason ||= "Pi checkpoint";
-        proposal.session_id = ctx.sessionManager.getSessionId();
-        if (proposal.scope === "project") proposal.project_root = ctx.cwd;
-        return textResult({ status: "ok", ...store().apply(proposal) });
+        // Only finishCheckpoint may acknowledge observations; apply must not clear the whole session.
+        delete proposal.session_id;
+        if (proposal.scope === "project") proposal.project_root = payload.cwd;
+        return checkpointResult(payload, requestId, () => store().apply(proposal));
       } catch (error) {
         return errorResult(error);
       }
@@ -191,7 +213,8 @@ export default function memoryPi(pi) {
   });
 
   pi.on("session_start", guarded(async (_event, ctx) => {
-    bootstrapped = false;
+    memorySection = undefined;
+    checkpointRun = undefined;
     pendingCalls.clear();
     runtime = detectRuntime();
     if (runtime.status !== "ok") {
@@ -200,14 +223,16 @@ export default function memoryPi(pi) {
   }));
 
   pi.on("before_agent_start", guarded(async (event, ctx) => {
-    if (bootstrapped) return undefined;
-    bootstrapped = true;
-    const context = store().context(ctx.cwd, {
-      maxChars: 12000,
-      query: event.messageType === "user" ? String(event.prompt || "").slice(0, 2000) : undefined,
-    });
-    event.systemPromptOptions.sections["memory-pi"] = `${MEMORY_INSTRUCTIONS}\n\n${context}`;
-    return undefined;
+    checkpointRun = {};
+    if (memorySection === undefined) {
+      const context = store().context(ctx.cwd, {
+        maxChars: 12000,
+        query: event.messageType === "user" ? String(event.prompt || "").slice(0, 2000) : undefined,
+      });
+      memorySection = `${MEMORY_INSTRUCTIONS}\n\n${context}`;
+    }
+    // Each run starts with fresh prompt options; Pi only emits changed sections.
+    event.systemPromptOptions.sections["memory-pi"] = memorySection;
   }));
 
   pi.on("tool_execution_start", guarded(async (event, _ctx) => {
@@ -233,26 +258,32 @@ export default function memoryPi(pi) {
     requestCompactionCheckpoint(sessionPayload(ctx));
   }));
 
-  pi.on("agent_before_settle", guarded(async (event, ctx) => {
-    const payload = sessionPayload(ctx);
-    const decision = checkpointDecision(payload);
-    if (!decision) return undefined;
-    markCheckpointRequested(payload);
+  pi.on("context_with_system", guarded(async (event, ctx) => {
+    const run = checkpointRun;
+    if (!run || run.acknowledged || ctx.signal?.aborted || !pi.getActiveTools().includes("memory_checkpoint")) return;
+    run.request ??= claimCheckpointRequest(sessionPayload(ctx));
+    const request = run.request;
+    if (!request) return;
+    // Add a hint only to an already scheduled model request, never to the persisted session or after the final reply.
     return {
-      entries: [
-        ...(event.entries || []),
-        {
-          type: "custom_message",
-          customType: "memory-checkpoint",
-          display: false,
-          content: `Автопамять: накоплены значимые события (edits=${decision.edits}, research=${decision.research}, subagents=${decision.subagents}). Сохрани только долговременные знания и источники через memory_checkpoint; не копируй диалог или транскрипт. Если долговременных знаний нет, ничего не записывай. Это однократный checkpoint-запрос.`,
-        },
-      ],
-      continue: true,
+      messages: [...event.messages, {
+        role: "custom",
+        customType: "memory-checkpoint",
+        display: false,
+        timestamp: Date.now(),
+        details: { request_id: request.request_id },
+        content: `Автопамять: request_id=${request.request_id}; события (edits=${request.edits}, research=${request.research}, subagents=${request.subagents}). Не прерывай текущую задачу. До итогового ответа вызови memory_checkpoint с указанным request_id: передай proposal только для долговременных выводов с источниками либо outcome="no_durable_knowledge" без proposal. Не копируй диалог или транскрипт. Затем дай итог задачи, а не отдельный ответ о памяти.`,
+      }],
     };
   }));
 
+  pi.on("agent_settled", () => {
+    checkpointRun = undefined;
+  });
+
   pi.on("session_shutdown", guarded(async () => {
+    memorySection = undefined;
+    checkpointRun = undefined;
     pendingCalls.clear();
   }));
 }

@@ -1,3 +1,4 @@
+import { randomUUID } from "node:crypto";
 import fs from "node:fs";
 import os from "node:os";
 import path from "node:path";
@@ -112,20 +113,79 @@ export function requestCompactionCheckpoint(payload) {
   }
 }
 
-export function checkpointDecision(payload) {
-  const root = dataRoot();
-  const settings = config(root);
-  if (settings.auto_checkpoint === false) return null;
-  const state = stateFor(root, payload.session_id);
+function decideCheckpoint(state, settings, forced = Boolean(state.force)) {
   const events = state.events || [];
   const edits = events.filter((event) => event.kind === "edit").length;
   const research = events.filter((event) => event.kind === "research").length;
   const subagents = events.filter((event) => event.kind === "subagent").length;
-  const forced = Boolean(state.force);
   if (!forced && edits < Number(settings.min_edit_events) && research < Number(settings.min_research_events) && subagents < Number(settings.min_subagent_events || 1)) return null;
   const requestedAt = Number(state.requested_at || 0);
   if (requestedAt && Date.now() / 1000 - requestedAt < Number(settings.request_cooldown_seconds)) return null;
   return { edits, research, subagents, forced, state };
+}
+
+export function checkpointDecision(payload) {
+  const root = dataRoot();
+  const settings = config(root);
+  if (settings.auto_checkpoint === false) return null;
+  return decideCheckpoint(stateFor(root, payload.session_id), settings);
+}
+
+export function claimCheckpointRequest(payload) {
+  const root = dataRoot();
+  const sessionId = payload.session_id;
+  const settings = config(root);
+  if (settings.auto_checkpoint === false) return null;
+  function decide() {
+    const state = stateFor(root, sessionId);
+    return decideCheckpoint(state, settings, Boolean(state.force || state.checkpoint_request?.forced));
+  }
+  // Requests without eligible observations need no write lock.
+  if (!decide()) return null;
+  return withFileLock(root, `observation-${safeSessionId(sessionId)}`, () => {
+    const decision = decide();
+    if (!decision) return null;
+    const { state, ...counts } = decision;
+    const id = randomUUID();
+    state.cwd = payload.cwd;
+    state.requested_at = Date.now() / 1000;
+    state.pending = true;
+    state.force = false;
+    state.checkpoint_request = { id, forced: counts.forced };
+    // Tag only observations in this batch; later appends and list trimming do not move its boundary.
+    state.events = (state.events || []).map((event) => ({ ...event, checkpoint_request_id: id }));
+    saveState(root, state);
+    return { ...counts, request_id: id };
+  });
+}
+
+export function finishCheckpoint(payload, requestId, apply) {
+  if (requestId === undefined && !apply) throw new Error("request_id is required to acknowledge a checkpoint without a proposal");
+  const root = dataRoot();
+  const sessionId = payload.session_id;
+  return withFileLock(root, `observation-${safeSessionId(sessionId)}`, () => {
+    const state = stateFor(root, sessionId);
+    const request = state.checkpoint_request;
+    if (requestId !== undefined && request?.id !== requestId) {
+      throw new Error("checkpoint request is not active for this session");
+    }
+    // Apply synchronously under the same lock. A failed write does not acknowledge the request.
+    const result = apply?.();
+    if (requestId === undefined) {
+      if (request) return { ...result, auto_checkpoint_pending: true };
+      new MemoryStore(root).ack(sessionId, payload.cwd);
+      return result;
+    }
+    const outcome = apply ? "checkpointed" : "no_durable_knowledge";
+    state.events = (state.events || []).filter((event) => event.checkpoint_request_id !== requestId);
+    state.pending = Boolean(state.events.length || state.force);
+    state.requested_at = 0;
+    state.last_ack_at = Date.now() / 1000;
+    state.last_ack_reason = outcome;
+    delete state.checkpoint_request;
+    saveState(root, state);
+    return { ...result, request_id: requestId, outcome, pending: state.pending };
+  });
 }
 
 export function markCheckpointRequested(payload) {

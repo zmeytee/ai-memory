@@ -12,7 +12,7 @@ whenToUse: Before work that depends on prior context, especially before changing
 node "${KIMI_SKILL_DIR}/../../../../shared/run.mjs" search "<запрос>" --cwd "$PWD" --scope auto --limit 5 --json
 ```
 
-- `project` — только текущий проект; `global` — только предпочтения; `auto` — оба scope.
+- `project` — только текущий проект; `global` — общие предпочтения и знания вне проектов; `auto` — оба scope, без памяти других проектов.
 - Точный `id` темы имеет приоритет и находится отдельным lookup, даже если title/body используют другие слова.
 - Открой 1–3 наиболее релевантных файла из `path`, а не весь каталог тем.
 - Для контекста текущей задачи используй `context --query "<задача>"`: он добавит task-relevant темы к ограниченному `MEMORY.md`.
